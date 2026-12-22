@@ -1,0 +1,1071 @@
+/**
+ * ART 3 — Rendering. M1: points mode.
+ * Exports `createRenderer` (contract) plus `getDebugHandles` (test/dev helper, not part of the contract).
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {
+  DEFAULT_RENDER_STYLE,
+  LIMITS,
+  StudioError,
+  PLUCK_DWELL_MS,
+  type CreateRenderer,
+  type PetalHover,
+  type ExportImageOptions,
+  type PointCloud,
+  type RenderStats,
+  type RenderStyle,
+  type RendererOptions,
+  type StudioRenderer,
+} from '../contracts/types';
+import {
+  MAX_FLOWERS, PLUCK_SLOT, buildRankHistogram, computeFlowerBounds, computeKeepTargets, computeRanks, drawnPoints,
+  effectiveSpriteSize, flowerSlot, smoothKeep, type FlowerBounds, type FlowerView,
+} from './lod';
+import {
+  QUALITY_PARAMS, initialQualityState, nextQuality, nextResolutionScale, quantizeScale,
+  type QualityLevel, type QualityState, type ResState,
+} from './quality';
+import { computeAmbientOcclusion, subsampleCloud } from './occlusion';
+import { scrambleBucket, type AssemblyParams } from './assembly';
+import {
+  HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose,
+  type GroupIndex, type PetalStats, type RestPose,
+} from './pluck';
+import {
+  PHYS, PointerTracker, addImpulse, computeFlowerPhysics, createSprings, impulseCoefficients, nextAutoRotate,
+  pointerImpulseScale, resetSprings, stepSprings, type AutoRotateState, type FlowerPhysics, type HeadOnScreen,
+} from './physics';
+import { DEFAULT_BOUNDS, DEFAULT_VIEW_DIRECTION, computeBounds, fitView, frameDistance, type Bounds } from './framing';
+import { POINTS_FRAGMENT, POINTS_VERTEX } from './shaders';
+import { AsciiRasterizer, CELL_ASPECT, fillThinGaps, flagDepthEdges, keyToCss, quantKey, resolveCells, toGlyphs } from './ascii';
+import { assertModeSupported, clampStyle, hexToRgb01 } from './style';
+
+export interface RendererDebugHandles {
+  gl: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  /** Dev/test only: apply a physics impulse to a flower (unit direction dx, dy in model space; strength 1 = full-speed hit). */
+  poke: (flower: number, dx: number, dy: number, strength?: number) => void;
+  /** Dev/test only: current tilt of a flower and whether the springs are awake. */
+  physicsState: (flower: number) => { tx: number; ty: number; awake: boolean };
+  /** Dev/test only: assembly progress 0..1 (1 = finished or inactive) and the extra pluck draw's point count. */
+  assemblyProgress: () => number;
+  /** Dev/test only: the groupId of the petal nearest the screen point (CSS px) within radiusPx, or null. */
+  pickPetalAt: (x: number, y: number, radiusPx?: number) => number | null;
+}
+const debugHandles = new WeakMap<StudioRenderer, RendererDebugHandles>();
+/** Dev/test only: lets dev/rendering.ts read `gl.info.memory` and the camera. */
+export function getDebugHandles(r: StudioRenderer): RendererDebugHandles | undefined {
+  return debugHandles.get(r);
+}
+
+const FOV_DEG = 45;
+const FOV_RAD = THREE.MathUtils.degToRad(FOV_DEG);
+const MAX_EXPORT_PX = 8192;
+/** ASCII mode projects at most this many points per frame (a hashed stride over larger clouds). */
+const ASCII_MAX_POINTS = 150_000;
+const FALLBACK_W = 300;
+const FALLBACK_H = 150;
+/** World-space direction toward the key light (upper front-right of the default view). */
+const KEY_DIR = new THREE.Vector3(0.35, -0.55, 0.75).normalize();
+
+export const createRenderer: CreateRenderer = (container: HTMLElement, options: RendererOptions = {}): StudioRenderer => {
+  assertModeSupported(options.initialStyle); // before any DOM/GL work: throws NOT_IMPLEMENTED for 'words'
+  let style: RenderStyle = clampStyle(options.initialStyle, DEFAULT_RENDER_STYLE);
+
+  // ---- WebGL context ------------------------------------------------------
+  let gl: THREE.WebGLRenderer;
+  try {
+    gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (err) {
+    throw new StudioError('WEBGL_UNAVAILABLE', 'WebGL could not be initialised in this browser.', err);
+  }
+  const canvas = gl.domElement;
+  canvas.style.display = 'block';
+  canvas.style.width = '100%';
+  canvas.style.height = '100%';
+  gl.setClearColor(style.background, 1);
+  container.appendChild(canvas);
+
+  const onContextLost = (e: Event) => e.preventDefault(); // lets three.js restore the context
+  canvas.addEventListener('webglcontextlost', onContextLost);
+
+  // ---- Scene, camera, controls (Z up) -------------------------------------
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV_DEG, FALLBACK_W / FALLBACK_H, 0.05, 200);
+  camera.up.set(0, 0, 1); // must be set BEFORE OrbitControls is created
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+
+  const SLOTS = MAX_FLOWERS + 1; // the last slot belongs to plucked petals: no bend, full detail
+  const uPhysArrRef = new Float32Array(SLOTS * 4);
+  const uTiltArrRef = new Float32Array(SLOTS * 2);
+  const uKeepArr = new Float32Array(SLOTS).fill(1);
+  const uSizeArr = new Float32Array(SLOTS).fill(style.pointSize);
+  const material = new THREE.ShaderMaterial({
+    vertexShader: POINTS_VERTEX,
+    fragmentShader: POINTS_FRAGMENT,
+    uniforms: {
+      uPhys: { value: uPhysArrRef },
+      uTilt: { value: uTiltArrRef },
+      uSize: { value: uSizeArr },
+      uKeep: { value: uKeepArr },
+      uAsm: { value: 1 },
+      uAsmAll: { value: 1 },
+      uAsmP: { value: new THREE.Vector3(1, 0, 1) },
+      uHiGroup: { value: -1 },
+      uScale: { value: 1 },
+      uLighting: { value: style.lighting },
+      uDepthFade: { value: style.depthFade },
+      uNear: { value: 0 },
+      uFar: { value: 10 },
+      uBg: { value: new THREE.Vector3() },
+      uKeyDir: { value: KEY_DIR.clone() },
+    },
+    depthTest: true,
+    depthWrite: true,
+    transparent: false,
+  });
+
+  let points: THREE.Points | null = null;
+  let bounds: Bounds = { ...DEFAULT_BOUNDS };
+  let framed = false;
+  let disposed = false;
+  let zeroSize = false;
+
+  // ASCII mode state (overlay is created lazily on first use)
+  let overlay: HTMLCanvasElement | null = null;
+  let overlayCtx: CanvasRenderingContext2D | null = null;
+  let containerPositionChanged = false;
+  let containerPositionBefore = '';
+  let cloudData: { count: number; positions: Float32Array; normals: Float32Array; colors: Float32Array; flowers?: Float32Array; parts?: Uint8Array; groups?: Float32Array } | null = null;
+
+  // Pluck, hover and assembly (v1.5)
+  const hiddenGroups = new Uint8Array(65536); // 1 = plucked (not in the main draw)
+  const asmGroupFlags = new Uint8Array(65536); // 1 = restored petal currently assembling on its own
+  let groupIdx: GroupIndex | null = null;
+  const pluckMgr = new PluckManager(null);
+  let src: { positions: Float32Array; normals: Float32Array; tangents: Float32Array; colors: Float32Array; uv: Float32Array; ao: Float32Array; groupIds: Float32Array; flowers: Float32Array } | null = null;
+  let stateArr: Uint8Array | null = null;
+  let stateAttr: THREE.BufferAttribute | null = null;
+  let stemMinZ = new Float32Array(MAX_FLOWERS);
+  interface PluckedRender { groupId: number; idx: Uint32Array; stats: PetalStats; rest: RestPose; at: number; t0: number; done: boolean }
+  let pluckedR: PluckedRender[] = [];
+  let pluckBuf: { count: number; positions: Float32Array; normals: Float32Array; tangents: Float32Array; colors: Float32Array; flowers: Float32Array; parts: Uint8Array; groups: Float32Array } | null = null;
+  let pluckObj: THREE.Points | null = null;
+  let pluckAnimating = false;
+  let hoverGroup = -1;
+  const hoverListeners = new Set<(h: PetalHover | null) => void>();
+  const hover = new HoverTracker();
+  const asm = { active: false, startMs: 0, durationMs: 900, all: true, params: { radius: 1, zmin: 0, invHeight: 1 } as AssemblyParams };
+
+  // Mouse physics + auto-rotate pause (v1.4)
+  const springs = createSprings();
+  let physicsInfo: FlowerPhysics[] | null = null;
+  const tracker = new PointerTracker();
+  let pointerDown = false;
+  let autoRot: AutoRotateState = { factor: 1, sinceUpMs: 1e9 };
+  const tmpInv = new THREE.Matrix4();
+  const tmpDir = new THREE.Vector3();
+  const tmpRight = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+  const rasterizer = new AsciiRasterizer();
+  const tmpMV = new THREE.Matrix4();
+  const keyView = new THREE.Vector3();
+  let glyphRamp = '';
+  let glyphs: string[] = [];
+
+  // Level of detail / quality / resolution drop (v1.3)
+  const isSmallScreen = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const s = typeof screen !== 'undefined' ? Math.min(screen.width, screen.height) : 1000;
+    return coarse || s < 700;
+  };
+  let qualityState: QualityState = initialQualityState(isSmallScreen());
+  let resState: ResState = { scale: 1, sinceMoveMs: 1e9 };
+  let renderScale = 1;
+  let lodData: { bounds: FlowerBounds[]; hist: Uint32Array; spacing: number; keep: Float32Array } | null = null;
+  let pointsDrawn = 0;
+  const tmpV3 = new THREE.Vector3();
+  const activeLevel = (): QualityLevel => (style.quality === 'auto' ? qualityState.level : style.quality);
+
+  // ---- Size handling -------------------------------------------------------
+  let viewW = FALLBACK_W;
+  let viewH = FALLBACK_H;
+  let pixelRatio = 0;
+  const tmpV2 = new THREE.Vector2();
+
+  const currentPixelRatio = () =>
+    Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2, QUALITY_PARAMS[activeLevel()].dprCap);
+
+  function applySize(w: number, h: number): void {
+    const pr = currentPixelRatio();
+    if (pr !== pixelRatio) {
+      pixelRatio = pr;
+      gl.setPixelRatio(pr * renderScale);
+    }
+    gl.setSize(w, h, false); // canvas CSS size is 100% of the container
+    viewW = w;
+    viewH = h;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    syncOverlaySize();
+  }
+
+  /** Resolution scale while the view moves (1 = full). Resizes the drawing buffer only; CSS size is unchanged. */
+  function applyRenderScale(s: number): void {
+    if (s === renderScale) return;
+    renderScale = s;
+    gl.setPixelRatio(pixelRatio * renderScale);
+    gl.setSize(viewW, viewH, false);
+  }
+
+  /** Re-read the pixel ratio (the quality level may have changed its cap). */
+  function refreshPixelRatio(): void {
+    if (disposed || zeroSize) return;
+    if (currentPixelRatio() !== pixelRatio) {
+      applySize(viewW, viewH);
+      redraw();
+    }
+  }
+
+  function resize(): void {
+    if (disposed) return;
+    const w = Math.floor(container.clientWidth);
+    const h = Math.floor(container.clientHeight);
+    if (w < 1 || h < 1) {
+      zeroSize = true; // keep last good size and aspect; the loop skips drawing
+      return;
+    }
+    zeroSize = false;
+    const changed = w !== viewW || h !== viewH || currentPixelRatio() !== pixelRatio;
+    if (changed || pixelRatio === 0) {
+      applySize(w, h);
+      redraw();
+    }
+  }
+
+  // ---- Camera framing ------------------------------------------------------
+  function updateClipAndLimits(): void {
+    const r = bounds.radius;
+    camera.near = Math.max(0.01, r * 0.01);
+    camera.far = r * 60;
+    camera.updateProjectionMatrix();
+    controls.minDistance = Math.max(0.3, r * 0.25);
+    controls.maxDistance = r * 10;
+  }
+
+  function frameCamera(): void {
+    // Tight fit on the real silhouette: ~70% of the shorter side. The object may be rotated about Z, so fit in model
+    // space with the view direction rotated back, then rotate the centre forward again.
+    const rz = points ? points.rotation.z : 0;
+    const c = Math.cos(rz), sn = Math.sin(rz);
+    const dir = DEFAULT_VIEW_DIRECTION;
+    const dirModel: [number, number, number] = [c * dir[0] + sn * dir[1], -sn * dir[0] + c * dir[1], dir[2]];
+    const fit = cloudData ? fitView(cloudData.positions, cloudData.count, dirModel, FOV_RAD, camera.aspect) : null;
+    let cx: number, cy: number, cz: number, d: number;
+    if (fit) {
+      cx = c * fit.center[0] - sn * fit.center[1];
+      cy = sn * fit.center[0] + c * fit.center[1];
+      cz = fit.center[2];
+      d = fit.distance;
+    } else {
+      d = frameDistance(bounds.radius, FOV_RAD, camera.aspect);
+      [cx, cy, cz] = bounds.center;
+    }
+    controls.target.set(cx, cy, cz);
+    camera.position.set(cx + dir[0] * d, cy + dir[1] * d, cz + dir[2] * d);
+    updateClipAndLimits();
+    controls.update();
+  }
+
+  // ---- Drawing -------------------------------------------------------------
+  function updateUniforms(depthFadeOverride?: number): void {
+    const u = material.uniforms;
+    u.uLighting.value = style.lighting;
+    u.uDepthFade.value = depthFadeOverride ?? style.depthFade;
+    const [r, g, b] = hexToRgb01(style.background);
+    (u.uBg.value as THREE.Vector3).set(r, g, b);
+    gl.getDrawingBufferSize(tmpV2);
+    u.uScale.value = tmpV2.y / (2 * Math.tan(FOV_RAD / 2));
+    const d = camera.position.distanceTo(controls.target);
+    u.uNear.value = Math.max(0, d - bounds.radius);
+    u.uFar.value = d + bounds.radius;
+  }
+
+  function renderNow(depthFadeOverride?: number): void {
+    if (disposed || zeroSize) return;
+    updateUniforms(depthFadeOverride);
+    gl.render(scene, camera);
+  }
+
+  // ---- Level of detail (v1.3) ----------------------------------------------
+  function writeLodUniforms(fullDetail: boolean): void {
+    for (let i = 0; i < MAX_FLOWERS; i++) {
+      const keep = fullDetail || !lodData ? 1 : lodData.keep[i];
+      uKeepArr[i] = keep;
+      uSizeArr[i] = effectiveSpriteSize(style.pointSize, lodData ? lodData.spacing : 0, keep);
+    }
+    uKeepArr[PLUCK_SLOT] = 1;
+    uSizeArr[PLUCK_SLOT] = effectiveSpriteSize(style.pointSize, lodData ? lodData.spacing : 0, 1);
+  }
+
+  function updateLod(ms: number): void {
+    if (!points || !points.visible || !lodData) {
+      writeLodUniforms(true);
+      return;
+    }
+    camera.updateMatrixWorld();
+    points.updateMatrixWorld(true);
+    tmpMV.multiplyMatrices(camera.matrixWorldInverse, points.matrixWorld);
+    gl.getDrawingBufferSize(tmpV2);
+    const uScale = tmpV2.y / (2 * Math.tan(FOV_RAD / 2));
+    const views: Array<FlowerView | null> = lodData.bounds.map((b) => {
+      if (b.count === 0) return null;
+      tmpV3.set(b.cx, b.cy, b.cz).applyMatrix4(tmpMV);
+      return { count: b.count, x: tmpV3.x, y: tmpV3.y, depth: -tmpV3.z, radius: b.radius };
+    });
+    const targets = computeKeepTargets(views, uScale, QUALITY_PARAMS[activeLevel()].targetPpp);
+    for (let i = 0; i < MAX_FLOWERS; i++) lodData.keep[i] = smoothKeep(lodData.keep[i], targets[i], ms);
+    writeLodUniforms(false);
+    pointsDrawn = drawnPoints(lodData.hist, lodData.keep);
+  }
+
+  function stepResolution(ms: number, moving: boolean): void {
+    const minScale = style.mode === 'points' ? QUALITY_PARAMS[activeLevel()].minScale : 1;
+    resState = nextResolutionScale(resState, moving, ms, minScale);
+    applyRenderScale(style.mode === 'points' ? quantizeScale(resState.scale) : 1);
+  }
+
+  // ---- Assembly, pluck and hover (v1.5) ---------------------------------------
+  function writeAsmUniforms(progress: number): void {
+    material.uniforms.uAsm.value = progress;
+    material.uniforms.uAsmAll.value = asm.all ? 1 : 0;
+    (material.uniforms.uAsmP.value as THREE.Vector3).set(asm.params.radius, asm.params.zmin, asm.params.invHeight);
+  }
+
+  function uploadStateRange(first: number, last: number): void {
+    if (!stateAttr) return;
+    stateAttr.addUpdateRange(first, last - first + 1); // only these ranges go to the GPU (three clears them after upload)
+    stateAttr.needsUpdate = true;
+  }
+
+  function setGroupState(g: number, value: number): void {
+    if (!groupIdx || !stateArr) return;
+    const idx = groupIndices(groupIdx, g);
+    if (idx.length === 0) return;
+    for (let j = 0; j < idx.length; j++) stateArr[idx[j]] = value;
+    uploadStateRange(idx[0], idx[idx.length - 1]);
+  }
+
+  function startAssembly(all: boolean, durationMs: number): void {
+    asm.active = true;
+    asm.all = all;
+    asm.durationMs = Math.max(50, durationMs);
+    asm.startMs = performance.now();
+    asm.params = { radius: Math.max(bounds.radius, 0.05), zmin: bounds.min[2], invHeight: 1 / Math.max(1e-3, bounds.max[2] - bounds.min[2]) };
+    writeAsmUniforms(0);
+  }
+
+  const asmProgress = (now: number): number => (asm.active ? Math.min(1, Math.max(0, (now - asm.startMs) / asm.durationMs)) : 1);
+
+  function updateAssembly(now: number): void {
+    if (!asm.active) return;
+    const p = asmProgress(now);
+    if (p < 1) { writeAsmUniforms(p); return; }
+    asm.active = false;
+    writeAsmUniforms(1);
+    if (!asm.all) { // restored petals have landed: they become ordinary points again
+      if (groupIdx && stateArr) {
+        let lo = Infinity, hi = -1;
+        for (let g = 0; g < 65536; g++) {
+          if (!asmGroupFlags[g]) continue;
+          asmGroupFlags[g] = 0;
+          const idx = groupIndices(groupIdx, g);
+          for (let j = 0; j < idx.length; j++) stateArr[idx[j]] = 0;
+          if (idx.length) { lo = Math.min(lo, idx[0]); hi = Math.max(hi, idx[idx.length - 1]); }
+        }
+        if (hi >= 0) uploadStateRange(lo, hi);
+      }
+    }
+  }
+
+  function emitHover(h: PetalHover | null): void {
+    for (const cb of [...hoverListeners]) {
+      try { cb(h); } catch (e) { console.error('onPetalHover listener threw', e); }
+    }
+  }
+
+  function clearHover(): void {
+    const had = hover.reset() || hoverGroup >= 0;
+    hoverGroup = -1;
+    material.uniforms.uHiGroup.value = -1;
+    if (had) emitHover(null);
+  }
+
+  /** One pass over the petal points, only when the pointer has rested for PLUCK_DWELL_MS. */
+  function runPick(x: number, y: number, radiusPx = 8): number | null {
+    if (!groupIdx || !src || !points || !points.visible) return null;
+    camera.updateMatrixWorld();
+    points.updateMatrixWorld(true);
+    tmpMV.multiplyMatrices(camera.matrixWorldInverse, points.matrixWorld);
+    return pickPetal({
+      petalPoints: groupIdx.petalPoints, positions: src.positions, groups: src.groupIds, hidden: hiddenGroups,
+      modelView: tmpMV.elements, projection: camera.projectionMatrix.elements, width: viewW, height: viewH,
+      px: x, py: y, radiusPx, flowers: src.flowers, bend: { pivots: uPhysArrRef, tilt: uTiltArrRef },
+    });
+  }
+
+  function rebuildPlucked(): void {
+    if (pluckObj) {
+      pluckObj.parent?.remove(pluckObj);
+      pluckObj.geometry.dispose();
+      pluckObj = null;
+    }
+    pluckBuf = null;
+    if (pluckedR.length === 0 || !src || !points) { pluckAnimating = false; return; }
+    let total = 0;
+    for (const r of pluckedR) { r.at = total; total += r.idx.length; }
+    const buf = {
+      count: total, positions: new Float32Array(total * 3), normals: new Float32Array(total * 3), tangents: new Float32Array(total * 3),
+      colors: new Float32Array(total * 3), flowers: new Float32Array(total).fill(PLUCK_SLOT), parts: new Uint8Array(total), groups: new Float32Array(total),
+    };
+    const uv = new Float32Array(total * 2), ao = new Float32Array(total * 2).fill(1);
+    for (const r of pluckedR) {
+      for (let j = 0; j < r.idx.length; j++) {
+        const i = r.idx[j], o = r.at + j;
+        buf.colors.set(src.colors.subarray(i * 3, i * 3 + 3), o * 3);
+        uv[o * 2] = src.uv[i * 2]; uv[o * 2 + 1] = src.uv[i * 2 + 1];
+        ao[o * 2] = src.ao[i * 2]; ao[o * 2 + 1] = src.ao[i * 2 + 1];
+        buf.groups[o] = r.groupId;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    const posA = new THREE.BufferAttribute(buf.positions, 3).setUsage(THREE.DynamicDrawUsage);
+    const norA = new THREE.BufferAttribute(buf.normals, 3).setUsage(THREE.DynamicDrawUsage);
+    const tanA = new THREE.BufferAttribute(buf.tangents, 3).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posA);
+    geo.setAttribute('aNormal', norA);
+    geo.setAttribute('aTangent', tanA);
+    geo.setAttribute('aColor', new THREE.BufferAttribute(buf.colors, 3));
+    geo.setAttribute('aUv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('aPart', new THREE.BufferAttribute(buf.parts, 1));
+    geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 2));
+    geo.setAttribute('aFlower', new THREE.BufferAttribute(buf.flowers, 1));
+    geo.setAttribute('aGroup', new THREE.BufferAttribute(buf.groups, 1));
+    geo.setAttribute('aRank', new THREE.BufferAttribute(new Float32Array(total), 1));
+    geo.setAttribute('aState', new THREE.BufferAttribute(new Uint8Array(total), 1));
+    geo.setDrawRange(0, total);
+    pluckObj = new THREE.Points(geo, material);
+    pluckObj.frustumCulled = false;
+    points.add(pluckObj); // child of the flower object: shares its auto-rotation
+    pluckBuf = buf;
+    pluckAnimating = true;
+    updatePlucked(performance.now(), true);
+  }
+
+  /** Advances only the petals that are still falling; resting petals and idle frames cost nothing. */
+  function updatePlucked(now: number, force = false): void {
+    if (!pluckBuf || !src || !pluckObj || (!pluckAnimating && !force)) return;
+    let any = false;
+    for (const r of pluckedR) {
+      if (r.done && !force) continue;
+      const pose = petalPose(r.stats, r.rest, r.groupId, (now - r.t0) / 1000);
+      applyPose(r.idx, r.stats, pose, src, pluckBuf, r.at);
+      if (pose.done) r.done = true; else any = true;
+    }
+    const g = pluckObj.geometry;
+    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('aNormal') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('aTangent') as THREE.BufferAttribute).needsUpdate = true;
+    pluckAnimating = any;
+  }
+
+  function clearAllPlucked(): void {
+    if (pluckMgr.count === 0 && pluckedR.length === 0) return;
+    for (const r of pluckedR) hiddenGroups[r.groupId] = 0;
+    pluckMgr.restoreAll();
+    pluckedR = [];
+    rebuildPlucked();
+  }
+
+  // ---- Mouse physics and pointer input (v1.4) -------------------------------
+  const pointerPos = (e: PointerEvent): [number, number] => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const onPointerMove = (e: PointerEvent): void => {
+    if (e.buttons !== 0) { tracker.leave(); clearHover(); return; } // dragging is orbit, never a poke
+    const [x, y] = pointerPos(e);
+    tracker.move(x, y, e.timeStamp);
+    if (!asm.active && hover.move(x, y, e.timeStamp)) clearHover();
+  };
+  const onPointerDown = (): void => { pointerDown = true; tracker.leave(); clearHover(); };
+  const onPointerUp = (): void => { pointerDown = false; };
+  const onPointerLeave = (): void => { tracker.leave(); clearHover(); };
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerleave', onPointerLeave);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+
+  function writeTilt(): void {
+    for (let f = 0; f < MAX_FLOWERS; f++) { uTiltArrRef[f * 2] = springs.tx[f]; uTiltArrRef[f * 2 + 1] = springs.ty[f]; }
+  }
+
+  function stepPhysics(nowMs: number, dtSec: number): void {
+    if (asm.active) return; // physics (and picking) wait until the assembly has finished
+    if (!style.physics) {
+      if (springs.awake || uTiltArrRef.some((v) => v !== 0)) { resetSprings(springs); writeTilt(); }
+      return;
+    }
+    if (physicsInfo && points && points.visible) {
+      const vel = tracker.velocity(nowMs);
+      const scale = pointerImpulseScale(vel.speed);
+      if (scale > 0) {
+        camera.updateMatrixWorld();
+        points.updateMatrixWorld(true);
+        tmpMV.multiplyMatrices(camera.matrixWorldInverse, points.matrixWorld);
+        const uCss = viewH / (2 * Math.tan(FOV_RAD / 2));
+        const heads: Array<HeadOnScreen | null> = physicsInfo.map((p) => {
+          if (!p.exists || !(p.headRadius > 0)) return null;
+          tmpV3.set(p.headX, p.headY, p.headZ).applyMatrix4(tmpMV);
+          const depth = -tmpV3.z;
+          if (!(depth > 1e-6)) return null;
+          return { sx: viewW / 2 + (tmpV3.x / depth) * uCss, sy: viewH / 2 - (tmpV3.y / depth) * uCss, r: (p.headRadius * uCss) / depth };
+        });
+        const coef = impulseCoefficients(heads, tracker.x, tracker.y);
+        if (coef.some((c) => c > 0)) {
+          // pointer velocity (screen px/s) -> world direction through the camera -> model space (inverse object rotation)
+          tmpRight.setFromMatrixColumn(camera.matrixWorld, 0);
+          tmpUp.setFromMatrixColumn(camera.matrixWorld, 1);
+          tmpDir.copy(tmpRight).multiplyScalar(vel.vx).addScaledVector(tmpUp, -vel.vy);
+          tmpInv.copy(points.matrixWorld).invert();
+          tmpDir.transformDirection(tmpInv);
+          const frameGain = Math.min(2, dtSec * 60); // keeps the per-frame impulse frame-rate independent
+          coef.forEach((c, f) => { if (c > 0) addImpulse(springs, f, tmpDir.x, tmpDir.y, c * scale * PHYS.impulseV * frameGain); });
+        }
+      }
+    }
+    if (springs.awake) {
+      stepSprings(springs, dtSec);
+      writeTilt();
+    }
+  }
+
+  // ---- ASCII mode (R2) -----------------------------------------------------
+  function syncOverlaySize(): void {
+    if (!overlay) return;
+    const w = Math.max(1, Math.round(viewW * pixelRatio));
+    const h = Math.max(1, Math.round(viewH * pixelRatio));
+    if (overlay.width !== w) overlay.width = w;
+    if (overlay.height !== h) overlay.height = h;
+  }
+
+  function ensureOverlay(): boolean {
+    if (overlay) return true;
+    const el = document.createElement('canvas');
+    const ctx = el.getContext('2d');
+    if (!ctx) throw new StudioError('INTERNAL', 'A 2D canvas context is not available for ASCII mode.');
+    el.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none';
+    if (getComputedStyle(container).position === 'static') {
+      containerPositionBefore = container.style.position;
+      container.style.position = 'relative';
+      containerPositionChanged = true;
+    }
+    container.insertBefore(el, canvas); // under any positioned siblings (HUDs), above the WebGL canvas
+    overlay = el;
+    overlayCtx = ctx;
+    syncOverlaySize();
+    return true;
+  }
+
+  /** Draw the current cloud as glyphs into `ctx`. `W`,`H` are the target size in the ctx's units. */
+  function drawAscii(ctx: CanvasRenderingContext2D, W: number, H: number, cellScale: number, transparent: boolean, final = false): void {
+    if (transparent) ctx.clearRect(0, 0, W, H);
+    else {
+      ctx.fillStyle = style.background;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const pts = points;
+    if (!pts || !pts.visible || !cloudData) return;
+
+    camera.updateMatrixWorld();
+    pts.updateMatrixWorld(true);
+    tmpMV.multiplyMatrices(camera.matrixWorldInverse, pts.matrixWorld);
+    keyView.copy(KEY_DIR).transformDirection(camera.matrixWorldInverse);
+
+    const cellH = Math.max(1, style.asciiCellPx * cellScale);
+    const cellW = cellH * CELL_ASPECT;
+    const d = camera.position.distanceTo(controls.target);
+    const bg = hexToRgb01(style.background);
+
+    const grid = rasterizer.run({
+      count: cloudData.count,
+      positions: cloudData.positions,
+      normals: cloudData.normals,
+      colors: cloudData.colors,
+      modelView: tmpMV.elements,
+      projection: camera.projectionMatrix.elements,
+      keyDirView: [keyView.x, keyView.y, keyView.z],
+      width: W,
+      height: H,
+      cellW,
+      cellH,
+      lighting: Math.min(1, style.lighting * 1.5 + 0.15), // stronger normal shading so petal layers read
+      slab: bounds.radius * 0.06,
+      flowers: cloudData.flowers,
+      parts: cloudData.parts,
+      bend: physicsInfo ? { pivots: uPhysArrRef, tilt: uTiltArrRef } : undefined,
+      groups: cloudData.groups,
+      hiddenGroups,
+      hiGroup: final ? -1 : hoverGroup,
+      assembly: !final && asm.active ? { progress: asmProgress(performance.now()), params: asm.params, all: asm.all, groupFlags: asmGroupFlags } : undefined,
+    }, pluckBuf ? { count: pluckBuf.count, positions: pluckBuf.positions, normals: pluckBuf.normals, colors: pluckBuf.colors, flowers: pluckBuf.flowers, parts: pluckBuf.parts } : undefined);
+    const nearD = Math.max(0, d - bounds.radius), farD = d + bounds.radius;
+    fillThinGaps(grid);
+    flagDepthEdges(grid, nearD, farD);
+
+    if (glyphRamp !== style.asciiRamp) {
+      glyphRamp = style.asciiRamp;
+      glyphs = toGlyphs(glyphRamp);
+    }
+    ctx.font = `${Math.max(1, Math.round(cellH * 0.9))}px ui-monospace, Menlo, Consolas, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let lastKey = -1;
+    resolveCells(
+      grid,
+      {
+        glyphs,
+        depthFade: style.depthFade,
+        near: Math.max(0, d - bounds.radius),
+        far: d + bounds.radius,
+        colorMode: style.asciiColor,
+        bg,
+        depthContrast: 0.35,
+        stretch: true,
+        tintFlowers: true,
+        edges: true,
+        protectThin: true,
+        scrambleBucket: !final && asm.active ? scrambleBucket(performance.now() - asm.startMs) : undefined,
+      },
+      (col, row, glyph, r, g, b) => {
+        const key = quantKey(r, g, b);
+        if (key !== lastKey) {
+          ctx.fillStyle = keyToCss(key);
+          lastKey = key;
+        }
+        ctx.fillText(glyph, (col + 0.5) * cellW, (row + 0.5) * cellH);
+      },
+    );
+  }
+
+  function asciiFrame(): void {
+    if (disposed || zeroSize || !overlay || !overlayCtx) return;
+    overlayCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    drawAscii(overlayCtx, viewW, viewH, 1, false);
+  }
+
+  /** Draw one frame in whichever mode is active. */
+  function redraw(): void {
+    if (style.mode === 'ascii') asciiFrame();
+    else renderNow();
+  }
+
+  function applyMode(): void {
+    if (style.mode === 'ascii') {
+      ensureOverlay();
+      overlay!.style.display = 'block';
+      asciiFrame();
+    } else {
+      if (overlay) overlay.style.display = 'none';
+      renderNow();
+    }
+  }
+
+  // ---- Stats + loop --------------------------------------------------------
+  const listeners = new Set<(s: RenderStats) => void>();
+  let frames = 0;
+  let statsStart = performance.now();
+  let last = statsStart;
+  let raf = 0;
+
+  const tick = (now: number): void => {
+    if (disposed) return;
+    raf = requestAnimationFrame(tick);
+    const rawMs = now - last;
+    const dt = Math.min(Math.max(rawMs / 1000, 0), 0.1);
+    last = now;
+
+    if (!zeroSize) {
+      autoRot = nextAutoRotate(autoRot, pointerDown, dt * 1000); // paused while the pointer is down and for 2 s after
+      if (style.autoRotate && points) points.rotation.z += style.autoRotateSpeed * dt * autoRot.factor;
+      updateAssembly(now);
+      updatePlucked(now);
+      stepPhysics(now, Math.min(Math.max(rawMs / 1000, 0), PHYS.maxDt)); // real elapsed time (capped), not the clamped dt
+      if (!asm.active && PLUCK_DWELL_MS >= 0 && hover.tick(now, PLUCK_DWELL_MS)) {
+        const [hx, hy] = hover.position;
+        const g = runPick(hx, hy);
+        if (g !== null && groupIdx) {
+          hover.setActive(true, hx, hy);
+          hoverGroup = g;
+          material.uniforms.uHiGroup.value = g;
+          emitHover({ groupId: g, flowerId: groupIdx.flower[g], x: hx, y: hy });
+        }
+      }
+      const cameraMoved = controls.update();
+      const rotating = style.autoRotate && style.autoRotateSpeed !== 0 && autoRot.factor > 0.01 && !!points && points.visible;
+      const realMs = Math.min(Math.max(rawMs, 0), 2000); // real elapsed time: slow frames must not slow the clocks
+      stepResolution(realMs, cameraMoved || rotating);
+      if (style.mode === 'points') updateLod(realMs);
+      redraw();
+      frames++;
+      if (style.quality === 'auto' && rawMs > 0 && rawMs < 250) {
+        const before = qualityState.level;
+        qualityState = nextQuality(qualityState, rawMs);
+        if (qualityState.level !== before) refreshPixelRatio();
+      }
+    }
+
+    const elapsed = now - statsStart;
+    if (elapsed >= 1000) {
+      const stats: RenderStats = {
+        fps: (frames * 1000) / elapsed,
+        pointCount: points && points.visible ? (points.geometry.drawRange.count as number) : 0,
+        drawCalls: style.mode === 'ascii' ? 0 : gl.info.render.calls, // ASCII uses a 2D canvas, no GL draw calls
+        mode: style.mode,
+        quality: activeLevel(),
+        resolutionScale: renderScale,
+        pointsDrawn: style.mode === 'points' ? pointsDrawn : cloudData ? cloudData.count : 0,
+        plucked: pluckMgr.count,
+      };
+      frames = 0;
+      statsStart = now;
+      for (const cb of [...listeners]) {
+        try {
+          cb(stats);
+        } catch (e) {
+          console.error('onStats listener threw', e);
+        }
+      }
+    }
+  };
+
+  // ---- Public API ----------------------------------------------------------
+  const api: StudioRenderer = {
+    setPointCloud(cloud: PointCloud): void {
+      if (disposed) throw new StudioError('INTERNAL', 'Renderer has been disposed.');
+      if (!cloud || !Number.isInteger(cloud.count) || cloud.count < 0) {
+        throw new StudioError('INVALID_PARAM', 'setPointCloud: cloud.count must be a non-negative integer.');
+      }
+      if (cloud.count > LIMITS.maxPoints) {
+        throw new StudioError(
+          'POINT_LIMIT_EXCEEDED',
+          `Cloud has ${cloud.count} points (max ${LIMITS.maxPoints}).`,
+          { count: cloud.count },
+        );
+      }
+      const n = cloud.count;
+      if (cloud.positions.length < n * 3 || cloud.normals.length < n * 3 || cloud.colors.length < n * 3) {
+        throw new StudioError('INVALID_PARAM', 'setPointCloud: positions/normals/colors are shorter than 3*count.');
+      }
+      if (cloud.groupIds.length < n || (cloud.flowerIds && cloud.flowerIds.length < n)) {
+        throw new StudioError('INVALID_PARAM', 'setPointCloud: groupIds/flowerIds are shorter than count.');
+      }
+      if (cloud.tangents.length < n * 3 || cloud.uv.length < n * 2 || cloud.partIds.length < n) {
+        throw new StudioError('INVALID_PARAM', 'setPointCloud: tangents/uv/partIds are shorter than expected.');
+      }
+
+      // Per-cloud ambient occlusion (CPU, once): [front, back] per point.
+      const aoStats = { spacing: 0 };
+      const ao = computeAmbientOcclusion(
+        { count: n, positions: cloud.positions, normals: cloud.normals, tangents: cloud.tangents },
+        undefined,
+        aoStats,
+      );
+
+      // Per-point LOD attributes: flower slot, group id, stable rank.
+      const flowerSlots = new Float32Array(n);
+      const groupIds = new Float32Array(n);
+      const ranks = new Float32Array(n);
+      const smz = new Float32Array(MAX_FLOWERS).fill(Infinity);
+      for (let i = 0; i < n; i++) {
+        flowerSlots[i] = flowerSlot(cloud.flowerIds ? cloud.flowerIds[i] : 0);
+        groupIds[i] = cloud.groupIds[i];
+        if (cloud.partIds[i] === 1 && cloud.positions[i * 3 + 2] < smz[flowerSlots[i]]) smz[flowerSlots[i]] = cloud.positions[i * 3 + 2];
+      }
+      ranks.set(computeRanks(cloud.positions, cloud.partIds, cloud.uv, n, aoStats.spacing)); // spatially stratified
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3));
+      geometry.setAttribute('aNormal', new THREE.BufferAttribute(cloud.normals, 3));
+      geometry.setAttribute('aColor', new THREE.BufferAttribute(cloud.colors, 3));
+      geometry.setAttribute('aTangent', new THREE.BufferAttribute(cloud.tangents, 3));
+      geometry.setAttribute('aUv', new THREE.BufferAttribute(cloud.uv, 2));
+      geometry.setAttribute('aPart', new THREE.BufferAttribute(cloud.partIds, 1)); // read as a float in the shader
+      geometry.setAttribute('aAO', new THREE.BufferAttribute(ao, 2));
+      geometry.setAttribute('aFlower', new THREE.BufferAttribute(flowerSlots, 1));
+      geometry.setAttribute('aGroup', new THREE.BufferAttribute(groupIds, 1));
+      const newState = new Uint8Array(n);
+      const newStateAttr = new THREE.BufferAttribute(newState, 1);
+      geometry.setAttribute('aRank', new THREE.BufferAttribute(ranks, 1));
+      geometry.setAttribute('aState', newStateAttr);
+      geometry.setDrawRange(0, n);
+
+      clearAllPlucked(); // plucked petals belong to the old cloud (also clears hover)
+      clearHover();
+      if (points) {
+        const old = points.geometry;
+        points.geometry = geometry;
+        old.dispose();
+      } else {
+        points = new THREE.Points(geometry, material);
+        points.frustumCulled = false; // the object rotates; culling gains nothing for one object
+        scene.add(points);
+      }
+      points.visible = n > 0;
+      lodData = {
+        bounds: computeFlowerBounds(cloud.positions, flowerSlots, n),
+        hist: buildRankHistogram(ranks, flowerSlots, n),
+        spacing: aoStats.spacing,
+        keep: new Float32Array(MAX_FLOWERS).fill(1),
+      };
+      pointsDrawn = n;
+      stateArr = newState;
+      stateAttr = newStateAttr;
+      stemMinZ = smz;
+      src = { positions: cloud.positions, normals: cloud.normals, tangents: cloud.tangents, colors: cloud.colors, uv: cloud.uv, ao, groupIds, flowers: flowerSlots };
+      groupIdx = buildGroupIndex(cloud.groupIds, cloud.partIds, flowerSlots, n);
+      pluckMgr.setIndex(groupIdx);
+      hiddenGroups.fill(0);
+      asmGroupFlags.fill(0);
+      physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
+      for (let f = 0; f < MAX_FLOWERS; f++) {
+        const p = physicsInfo[f];
+        uPhysArrRef[f * 4] = p.pivotX; uPhysArrRef[f * 4 + 1] = p.pivotY; uPhysArrRef[f * 4 + 2] = p.pivotZ;
+        uPhysArrRef[f * 4 + 3] = p.exists ? 1 / p.height : 0;
+      }
+      resetSprings(springs);
+      uTiltArrRef.fill(0);
+      cloudData = subsampleCloud(
+        { count: n, positions: cloud.positions, normals: cloud.normals, colors: cloud.colors, flowers: flowerSlots, parts: cloud.partIds, groups: groupIds },
+        ASCII_MAX_POINTS,
+      );
+
+      bounds = computeBounds(cloud.positions, n);
+      updateClipAndLimits();
+      if (!framed && n > 0) {
+        frameCamera();
+        framed = true;
+      }
+      asm.active = false;
+      writeAsmUniforms(1);
+      if (style.assembly && n > 0) startAssembly(true, style.assemblyMs); // after the heavy work above, so the clock starts now
+    },
+
+    setStyle(patch: Partial<RenderStyle>): void {
+      if (disposed) return;
+      assertModeSupported(patch); // throws NOT_IMPLEMENTED for 'words'; nothing is applied
+      const prevMode = style.mode;
+      const prevQuality = style.quality;
+      style = clampStyle(patch, style);
+      gl.setClearColor(style.background, 1);
+      if (style.mode !== prevMode) applyMode();
+      if (style.quality !== prevQuality) refreshPixelRatio();
+    },
+
+    getStyle(): Readonly<RenderStyle> {
+      return Object.freeze({ ...style, words: [...style.words] });
+    },
+
+    resetCamera(): void {
+      if (disposed) return;
+      frameCamera();
+    },
+
+    resize,
+
+    async exportImage(opts: ExportImageOptions = {}): Promise<Blob> {
+      if (disposed) throw new StudioError('INTERNAL', 'Renderer has been disposed.');
+      const clampPx = (v: number | undefined, fallback: number) => {
+        const x = Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+        return Math.min(MAX_EXPORT_PX, Math.max(1, x));
+      };
+      const w = clampPx(opts.width, canvas.width);
+      const h = clampPx(opts.height, canvas.height);
+      const transparent = opts.transparent === true;
+
+      if (style.mode === 'ascii') {
+        // ASCII export draws to its own offscreen 2D canvas, so no GL state is touched.
+        const cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        const ctx = cv.getContext('2d');
+        if (!ctx) throw new StudioError('INTERNAL', 'A 2D canvas context is not available.');
+        const prevAspect = camera.aspect;
+        try {
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          drawAscii(ctx, w, h, h / viewH, transparent, true);
+        } finally {
+          camera.aspect = prevAspect;
+          camera.updateProjectionMatrix();
+        }
+        const asciiBlob = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, 'image/png'));
+        if (!asciiBlob) throw new StudioError('INTERNAL', 'Canvas could not be encoded as PNG.');
+        return asciiBlob;
+      }
+
+      // Everything between here and toBlob() is synchronous, so the loop cannot interleave.
+      let pending: Promise<Blob | null>;
+      let restoreUniforms: () => void = () => {};
+      const prevPixelRatio = pixelRatio;
+      try {
+        gl.setPixelRatio(1);
+        gl.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        if (transparent) gl.setClearColor(style.background, 0);
+        const wasZero = zeroSize;
+        zeroSize = false;
+        writeLodUniforms(true); // exports always use full detail
+        const asmBefore = material.uniforms.uAsm.value as number, hiBefore = material.uniforms.uHiGroup.value as number;
+        material.uniforms.uAsm.value = 1; // exports show the finished flower
+        material.uniforms.uHiGroup.value = -1;
+        restoreUniforms = () => { material.uniforms.uAsm.value = asmBefore; material.uniforms.uHiGroup.value = hiBefore; };
+        renderNow(transparent ? 0 : undefined); // no fade-to-background on a transparent PNG
+        zeroSize = wasZero;
+        pending = new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      } finally {
+        gl.setPixelRatio((prevPixelRatio || currentPixelRatio()) * renderScale);
+        gl.setSize(viewW, viewH, false);
+        camera.aspect = viewW / viewH;
+        camera.updateProjectionMatrix();
+        restoreUniforms();
+        gl.setClearColor(style.background, 1);
+        updateLod(0);
+        renderNow(); // avoid a blank frame after the buffer resize
+      }
+      const blob = await pending;
+      if (!blob) throw new StudioError('INTERNAL', 'Canvas could not be encoded as PNG.');
+      return blob;
+    },
+
+    onStats(callback: (stats: RenderStats) => void): () => void {
+      listeners.add(callback);
+      return () => {
+        listeners.delete(callback);
+      };
+    },
+
+    playAssembly(): void {
+      if (disposed || !points || !points.visible) return;
+      startAssembly(true, style.assemblyMs);
+      clearHover();
+    },
+
+    pluckPart(groupId: number): void {
+      if (disposed) return;
+      const res = pluckMgr.pluck(groupId, performance.now()); // throws INVALID_PARAM for unknown / non-petal groups
+      if (res !== 'ok' || !groupIdx || !src) return; // already plucked (idempotent) or the 200 cap is reached
+      const idx = groupIndices(groupIdx, groupId);
+      const flower = groupIdx.flower[groupId];
+      const stats = petalStats(idx, src.positions, src.normals, src.tangents);
+      const pi = physicsInfo ? physicsInfo[flower] : null;
+      const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
+      hiddenGroups[groupId] = 1;
+      setGroupState(groupId, 1);
+      pluckedR.push({ groupId, idx, stats, rest: restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest), at: 0, t0: performance.now(), done: false });
+      clearHover();
+      rebuildPlucked();
+    },
+
+    restorePlucked(): void {
+      if (disposed || pluckedR.length === 0) return;
+      let any = false;
+      for (const r of pluckedR) {
+        hiddenGroups[r.groupId] = 0;
+        asmGroupFlags[r.groupId] = 1;
+        setGroupState(r.groupId, 2); // 2 = drawn again, assembling on its own
+        any = true;
+      }
+      pluckMgr.restoreAll();
+      pluckedR = [];
+      rebuildPlucked();
+      if (any) startAssembly(false, 350); // quick pop-back
+    },
+
+    onPetalHover(callback: (hover: PetalHover | null) => void): () => void {
+      hoverListeners.add(callback);
+      return () => { hoverListeners.delete(callback); };
+    },
+
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(raf);
+      resizeObserver?.disconnect();
+      listeners.clear();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      controls.dispose();
+      if (points) {
+        scene.remove(points);
+        points.geometry.dispose();
+        points = null;
+      }
+      if (overlay) {
+        overlay.parentNode?.removeChild(overlay);
+        overlay = null;
+        overlayCtx = null;
+      }
+      if (containerPositionChanged) container.style.position = containerPositionBefore;
+      if (pluckObj) { pluckObj.parent?.remove(pluckObj); pluckObj.geometry.dispose(); pluckObj = null; }
+      pluckBuf = null;
+      pluckedR = [];
+      hoverListeners.clear();
+      src = null;
+      groupIdx = null;
+      cloudData = null;
+      lodData = null;
+      physicsInfo = null;
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      material.dispose();
+      gl.dispose();
+      gl.forceContextLoss();
+      canvas.parentNode?.removeChild(canvas);
+    },
+  };
+
+  // ---- Start ---------------------------------------------------------------
+  let resizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => resize());
+    resizeObserver.observe(container);
+  }
+  applySize(FALLBACK_W, FALLBACK_H); // sane defaults, then the real size (may be zero)
+  resize();
+  updateClipAndLimits();
+  frameCamera(); // default framing so resetCamera() / first frame work before any cloud
+  if (style.mode === 'ascii') applyMode();
+  raf = requestAnimationFrame(tick);
+
+  debugHandles.set(api, {
+    gl, scene, camera, controls,
+    poke: (flower, dx, dy, strength = 1) => addImpulse(springs, flower, dx, dy, strength * PHYS.impulseV),
+    assemblyProgress: () => asmProgress(performance.now()),
+    pickPetalAt: (x, y, radiusPx = 8) => {
+      return runPick(x, y, radiusPx);
+    },
+    physicsState: (flower) => { const f = flowerSlot(flower); return { tx: springs.tx[f], ty: springs.ty[f], awake: springs.awake }; },
+  });
+  return api;
+};

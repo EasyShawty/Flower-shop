@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geometry dev viewer (throwaway)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #080910; color: #eee; font-family: Arial, sans-serif; overflow: hidden; }
+  #app { display: flex; width: 100vw; height: 100vh; }
+  #viewer { flex: 1; min-width: 0; position: relative; }
+  canvas { display: block; }
+  #panel { width: 290px; padding: 18px; background: #11131d; border-left: 1px solid #292b3a; overflow-y: auto; }
+  h2 { font-size: 17px; margin: 0 0 6px; }
+  label { display: flex; justify-content: space-between; font-size: 12px; color: #b5b7c9; margin: 12px 0 4px; }
+  input[type=range] { width: 100%; }
+  input[type=color] { width: 100%; height: 28px; border: none; background: none; padding: 0; }
+  button { width: 100%; margin-top: 8px; padding: 8px; background: #7045a8; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #8959c8; }
+  .row { display: flex; gap: 6px; }
+  #stats { font: 11px/1.5 monospace; color: #9aa; white-space: pre-wrap; margin-top: 14px; }
+  #stats.bad { color: #ff8080; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewer"></div>
+  <aside id="panel">
+    <h2>Rose geometry</h2>
+    <label>openness <span id="opennessVal"></span></label>
+    <input id="openness" type="range" min="0" max="1" step="0.01" value="0.6">
+    <label>petalCount <span id="petalCountVal"></span></label>
+    <input id="petalCount" type="range" min="6" max="40" step="1" value="17">
+    <label>petalCurl <span id="petalCurlVal"></span></label>
+    <input id="petalCurl" type="range" min="0" max="2" step="0.05" value="1">
+    <label>seed <span id="seedVal"></span></label>
+    <input id="seed" type="range" min="1" max="200" step="1" value="1">
+    <label>stemBend <span id="stemBendVal"></span></label>
+    <input id="stemBend" type="range" min="0" max="1" step="0.01" value="0.15">
+    <label>leafCount <span id="leafCountVal"></span></label>
+    <input id="leafCount" type="range" min="0" max="8" step="1" value="3">
+    <label>pointDensity <span id="pointDensityVal"></span></label>
+    <input id="pointDensity" type="range" min="1" max="15" step="1" value="7">
+    <label>petal colour</label>
+    <input id="colorPrimary" type="color" value="#ff5b91">
+    <div class="row">
+      <button data-view="side">Side</button>
+      <button data-view="top">Top</button>
+      <button data-view="angle">Angle</button>
+    </div>
+    <div id="stats"></div>
+  </aside>
+</div>
+<script type="module" src="./geometry.ts"></script>
+</body>
+</html>

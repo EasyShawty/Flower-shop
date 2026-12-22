@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Renderer dev page (ART 3, M1)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #080910; color: #eee; font-family: Arial, sans-serif; overflow: hidden; }
+  #app { display: flex; width: 100vw; height: 100vh; }
+  #viewer { flex: 1; min-width: 0; position: relative; }
+  #hud { position: absolute; top: 10px; left: 12px; font: 12px/1.5 monospace; color: #9fa3c2; pointer-events: none; white-space: pre; }
+  #panel { width: 300px; padding: 18px; background: #11131d; border-left: 1px solid #292b3a; overflow-y: auto; }
+  h2 { font-size: 18px; margin: 0 0 6px; }
+  label { display: block; font-size: 12px; color: #b5b7c9; margin: 13px 0 5px; }
+  input[type=range], input[type=color] { width: 100%; }
+  button { width: 100%; margin-top: 9px; padding: 9px; background: #7045a8; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #8959c8; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #out { margin-top: 12px; font: 11px/1.45 monospace; color: #b9f0c9; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewer"><div id="hud">starting…</div></div>
+  <aside id="panel">
+    <h2>Renderer M1: points</h2>
+    <div style="font-size:12px;color:#888">Fake rose cloud (src/rendering/dev/fakeCloud.ts)</div>
+
+    <label>Mode</label>
+    <select id="mode" style="width:100%;padding:7px;background:#202333;color:#fff;border:1px solid #35384c;border-radius:6px">
+      <option value="points">points</option>
+      <option value="ascii">ascii</option>
+      <option value="words">words (expects NOT_IMPLEMENTED)</option>
+    </select>
+    <label>Flowers</label>
+    <select id="flowers" style="width:100%;padding:7px;background:#202333;color:#fff;border:1px solid #35384c;border-radius:6px">
+      <option value="1">1 rose (~100k points)</option>
+      <option value="7">7 roses (~363k points)</option>
+      <option value="25">25 roses (~375k points)</option>
+    </select>
+    <label>Quality</label>
+    <select id="quality" style="width:100%;padding:7px;background:#202333;color:#fff;border:1px solid #35384c;border-radius:6px">
+      <option value="auto">auto</option><option value="low">low</option><option value="medium">medium</option>
+      <option value="high">high</option><option value="max">max</option>
+    </select>
+    <label>Point size <span id="v-pointSize"></span></label>
+    <input id="pointSize" type="range" min="0.005" max="0.12" step="0.001">
+    <label>Lighting <span id="v-lighting"></span></label>
+    <input id="lighting" type="range" min="0" max="1" step="0.01">
+    <label>Depth fade <span id="v-depthFade"></span></label>
+    <input id="depthFade" type="range" min="0" max="1" step="0.01">
+    <label>Background</label>
+    <input id="background" type="color">
+    <label><input id="autoRotate" type="checkbox" style="width:auto"> Auto-rotate</label>
+
+    <label><input id="physics" type="checkbox" style="width:auto" checked> Mouse physics (hover fast over a flower head)</label>
+    <button id="poke">Poke flowers (impulse, no mouse needed)</button>
+    <button id="replay">Replay assembly</button>
+    <button id="pluck">Pluck nearest petal (to the view centre)</button>
+    <button id="restore">Restore plucked petals</button>
+    <button id="regen">New fake cloud (new seed)</button>
+    <button id="reset">Reset camera</button>
+    <button id="leak">Leak test: setPointCloud ×50</button>
+    <button id="export">Export PNG 800×600</button>
+    <button id="checks">Run acceptance self-check (tests 1,3–17)</button>
+    <div id="out"></div>
+  </aside>
+</div>
+<script type="module" src="./rendering.ts"></script>
+</body>
+</html>
