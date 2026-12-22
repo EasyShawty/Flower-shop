@@ -172,6 +172,11 @@ export interface BouquetParams {
   heightVariation: number;
   /** 0 = identical colours, 1 = strong hue/lightness jitter per flower. */
   colorVariation: number;
+  /** Paper wrap and ribbon bow, used when count > 4. Missing means 'paper'. */
+  wrap?: 'paper' | 'none';
+  /** Hex colours of the paper and the ribbon. */
+  wrapColor?: string;
+  ribbonColor?: string;
 }
 
 export type GenerationRequest =
@@ -247,6 +252,8 @@ export interface RenderStyle {
   assembly: boolean;
   /** Added in 1.2. Length of the assembly animation in ms. */
   assemblyMs: number;
+  /** How a new cloud loads in. Missing means 'parts'. */
+  loadStyle?: 'parts' | 'rise' | 'swirl' | 'bloom';
 }
 
 export const DEFAULT_RENDER_STYLE: Readonly<RenderStyle> = {
