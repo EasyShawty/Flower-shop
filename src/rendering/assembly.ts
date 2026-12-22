@@ -36,6 +36,7 @@ export interface HeadInfo { headX: number; headY: number; headZ: number; headRad
  */
 export function assemblyDelays(
   positions: ArrayLike<number>, partIds: ArrayLike<number>, slots: ArrayLike<number>, count: number, heads: ReadonlyArray<HeadInfo>,
+  style: 'parts' | 'rise' | 'swirl' | 'bloom' = 'parts',
 ): Float32Array {
   const out = new Float32Array(count);
   for (let i = 0; i < count; i++) {
@@ -50,6 +51,12 @@ export function assemblyDelays(
       const r = h && h.headRadius > 0 ? clamp01(Math.hypot(x - h.headX, y - h.headY, z - h.headZ) / (1.2 * h.headRadius)) : 0;
       d = part === 4 ? 0.32 + 0.06 * r : 0.38 + 0.3 * r;
     }
+    if (style !== 'parts' && h && h.height > 0) {
+      if (style === 'rise') d = 0.66 * up;
+      else if (style === 'swirl') d = 0.66 * (0.5 * (Math.atan2(y - h.headY, x - h.headX) / (2 * Math.PI) + 0.5) + 0.5 * up);
+      else d = 0.66 * clamp01(Math.hypot(x - h.headX, y - h.headY, z - h.headZ) / h.height);
+    }
+    if (part === 5) d = 0.7; // paper wrap loads last
     out[i] = Number.isFinite(d) ? d + 0.02 * hash24(i, 4) : 0;
   }
   return out;

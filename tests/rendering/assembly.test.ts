@@ -75,3 +75,13 @@ describe('ASCII assembly', () => {
     expect(total(later)).toBeLessThan(total(plain));
   });
 });
+
+describe('load styles', () => {
+  it('always puts the paper wrap last', () => {
+    const head = { headX: 0, headY: 0, headZ: 1, headRadius: 0.2, pivotZ: 0, height: 1 };
+    for (const style of ['parts', 'rise', 'swirl', 'bloom'] as const) {
+      const d = assemblyDelays([0, 0, 0.5, 0.1, 0, 1], [5, 0], [0, 0], 2, [head], style);
+      expect(d[0]).toBeGreaterThan(d[1]);
+    }
+  });
+});

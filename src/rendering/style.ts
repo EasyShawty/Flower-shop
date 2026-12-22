@@ -77,6 +77,7 @@ export function clampStyle(patch: Partial<RenderStyle> | undefined, base: Readon
     asciiCellPx: num(p.asciiCellPx, L.asciiCellPx.min, L.asciiCellPx.max, base.asciiCellPx),
     asciiColor: p.asciiColor === 'mono' || p.asciiColor === 'source' ? p.asciiColor : base.asciiColor,
     words,
+    loadStyle: p.loadStyle === 'parts' || p.loadStyle === 'rise' || p.loadStyle === 'swirl' || p.loadStyle === 'bloom' ? p.loadStyle : base.loadStyle,
     wordSize: num(p.wordSize, L.wordSize.min, L.wordSize.max, base.wordSize),
     wordDensity: num(p.wordDensity, L.wordDensity.min, L.wordDensity.max, base.wordDensity),
     // Contract 1.2 fields. Compiler stub: pass-through with validation. Art 3 owns the real limits.

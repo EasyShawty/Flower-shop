@@ -997,7 +997,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
       sway.clear();
       physicsInfo.forEach((p, s) => (material.uniforms.uPivot.value as THREE.Vector4[])[s]?.set(p.pivotX, p.pivotY, p.pivotZ, 1 / p.height));
-      const delays = assemblyDelays(cloud.positions, cloud.partIds, flowerSlots, n, physicsInfo);
+      const delays = assemblyDelays(cloud.positions, cloud.partIds, flowerSlots, n, physicsInfo, style.loadStyle);
       const newState = new Uint8Array(n);
       const newStateAttr = new THREE.BufferAttribute(newState, 1);
       geometry.setAttribute('aRank', new THREE.BufferAttribute(ranks, 1));
