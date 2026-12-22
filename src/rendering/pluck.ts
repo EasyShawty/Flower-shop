@@ -140,7 +140,7 @@ const qRot = (q: Q, v: V3): V3 => {
 };
 const smooth = (t: number) => { const s = t < 0 ? 0 : t > 1 ? 1 : t; return s * s * (3 - 2 * s); };
 
-export interface PetalStats { count: number; centroid: V3; normal: V3; tangent: V3 }
+export interface PetalStats { count: number; centroid: V3; normal: V3; tangent: V3; radius: number; offsets: Float32Array }
 
 export function petalStats(idx: ArrayLike<number>, positions: ArrayLike<number>, normals: ArrayLike<number>, tangents: ArrayLike<number>): PetalStats {
   let cx = 0, cy = 0, cz = 0, nx = 0, ny = 0, nz = 0, tx = 0, ty = 0, tz = 0;
@@ -153,7 +153,15 @@ export function petalStats(idx: ArrayLike<number>, positions: ArrayLike<number>,
   }
   const inv = n > 0 ? 1 / n : 0;
   const nl = Math.hypot(nx, ny, nz) || 1, tl = Math.hypot(tx, ty, tz) || 1;
-  return { count: n, centroid: [cx * inv, cy * inv, cz * inv], normal: [nx / nl, ny / nl, nz / nl], tangent: [tx / tl, ty / tl, tz / tl] };
+  const offsets = new Float32Array(n * 3);
+  let radius = 0;
+  for (let j = 0; j < n; j++) {
+    const i = idx[j] * 3;
+    const x = positions[i] - cx * inv, y = positions[i + 1] - cy * inv, z = positions[i + 2] - cz * inv;
+    offsets[j * 3] = x; offsets[j * 3 + 1] = y; offsets[j * 3 + 2] = z;
+    radius = Math.max(radius, Math.hypot(x, y, z));
+  }
+  return { count: n, centroid: [cx * inv, cy * inv, cz * inv], normal: [nx / nl, ny / nl, nz / nl], tangent: [tx / tl, ty / tl, tz / tl], radius, offsets };
 }
 
 export interface RestPose { x: number; y: number; z: number; yaw: number }
@@ -165,32 +173,65 @@ export function restPose(groupId: number, baseX: number, baseY: number, lowestSt
   return { x: baseX + Math.cos(a) * r, y: baseY + Math.sin(a) * r, z: lowestStemZ + PLUCK.restOffset, yaw: 2 * Math.PI * hash24(groupId, 13) };
 }
 
+export interface Disc { x: number; y: number; r: number }
+export const REST_GAP = 0.01;
+
+const flatQ = (stats: PetalStats, yaw: number): Q => qMul(qAxis([0, 0, 1], yaw), qFromTo(stats.normal, [0, 0, 1]));
+
+/**
+ * Turns the preferred resting place into a free one: the petal's bounding disc must not touch any disc in `taken`
+ * (resting petals and stem bases). Searches a golden-angle spiral outward, so crowded floors spread instead of stacking.
+ * z is raised so that the lowest point of the flattened petal touches the floor and nothing goes through it.
+ */
+export function settleRest(pref: RestPose, stats: PetalStats, taken: readonly Disc[]): RestPose & { r: number } {
+  const r = stats.radius;
+  const free = (x: number, y: number) => taken.every((d) => Math.hypot(x - d.x, y - d.y) >= r + d.r + REST_GAP);
+  let x = pref.x, y = pref.y;
+  for (let k = 1; !free(x, y) && k < 20000; k++) {
+    const d = Math.max(r, 0.02) * 0.5 * Math.sqrt(k), a = k * 2.399963;
+    x = pref.x + Math.cos(a) * d; y = pref.y + Math.sin(a) * d;
+  }
+  const q = flatQ(stats, pref.yaw);
+  let minZ = 0;
+  for (let j = 0; j < stats.offsets.length; j += 3) {
+    minZ = Math.min(minZ, qRot(q, [stats.offsets[j], stats.offsets[j + 1], stats.offsets[j + 2]])[2]);
+  }
+  return { x, y, z: pref.z - minZ, yaw: pref.yaw, r };
+}
+
 export interface PetalPose { center: V3; q: Q; done: boolean }
 
-/** Rigid pose of the petal `t` seconds after it was plucked: pull-off, then a fluttering fall, then lying flat. */
+/** Fraction of the fall at which the petal touches down; the rest of the time it rocks and comes to rest. */
+export const TOUCHDOWN = 0.8;
+
+/** Rigid pose of the petal `t` seconds after it was plucked: pull-off, an accelerating fall, then a damped settle. */
 export function petalPose(stats: PetalStats, rest: RestPose, groupId: number, t: number): PetalPose {
-  const qFlat = qMul(qAxis([0, 0, 1], rest.yaw), qFromTo(stats.normal, [0, 0, 1]));
-  const restCenter: V3 = [rest.x, rest.y, rest.z];
-  if (!(t < PLUCK_TOTAL_SEC)) return { center: restCenter, q: qFlat, done: true };
+  const qFlat = flatQ(stats, rest.yaw);
+  if (!(t < PLUCK_TOTAL_SEC)) return { center: [rest.x, rest.y, rest.z], q: qFlat, done: true };
   const tt = Math.max(0, t);
   const c0 = stats.centroid, n = stats.normal;
   const pull = smooth(tt / PLUCK.pullSec);
   const pc: V3 = [c0[0] + n[0] * PLUCK.pullDistance * pull, c0[1] + n[1] * PLUCK.pullDistance * pull, c0[2] + n[2] * PLUCK.pullDistance * pull];
   const s = Math.max(0, Math.min(1, (tt - PLUCK.pullSec) / PLUCK.fallSec));
-  const se = smooth(s);
+  const air = Math.min(1, s / TOUCHDOWN); // 0..1 while airborne
+  const land = Math.max(0, (s - TOUCHDOWN) / (1 - TOUCHDOWN)); // 0..1 after touchdown
+  const se = smooth(air);
+  const drop = air * air * (0.6 + 0.4 * air); // gravity: slow to leave, fast to arrive
   const phase = 2 * Math.PI * hash24(groupId, 14);
-  const sway = 0.12 * (Math.sin(2 * Math.PI * 1.6 * s + phase) - Math.sin(phase)) * (1 - s); // zero at both ends
+  const sway = 0.06 * (Math.sin(2 * Math.PI * 1.2 * air + phase) - Math.sin(phase)) * (1 - air);
   const dx = rest.x - pc[0], dy = rest.y - pc[1];
   const dl = Math.hypot(dx, dy) || 1;
+  const rock = 0.22 * Math.sin(3 * Math.PI * land) * (1 - land) * (1 - land); // zero at touchdown and at rest
   const center: V3 = [
     pc[0] + dx * se + (-dy / dl) * sway,
     pc[1] + dy * se + (dx / dl) * sway,
-    pc[2] + (rest.z - pc[2]) * Math.pow(s, 1.7) + 0.02 * (Math.sin(2 * Math.PI * 3 * s + phase) - Math.sin(phase)) * (1 - s),
+    pc[2] + (rest.z - pc[2]) * drop + Math.abs(Math.sin(rock)) * stats.radius, // lifted so rocking never cuts the floor
   ];
   const spinDir = hash24(groupId, 15) < 0.5 ? -1 : 1;
-  const spin = qAxis(stats.normal, spinDir * 2 * Math.PI * (1 - se));
-  const wobble = qAxis(stats.tangent, 0.5 * (Math.sin(2 * Math.PI * 2 * s + phase) - Math.sin(phase)) * (1 - s));
-  const q = qMul(qMul(wobble, spin), qSlerp([0, 0, 0, 1], qFlat, se));
+  const spin = qAxis(stats.normal, spinDir * Math.PI * (1 - se));
+  const wobble = qAxis(stats.tangent, 0.35 * (Math.sin(2 * Math.PI * 1.5 * air + phase) - Math.sin(phase)) * (1 - air));
+  const air_q = qMul(qMul(wobble, spin), qSlerp([0, 0, 0, 1], qFlat, se));
+  const q = land > 0 ? qMul(qAxis([Math.cos(phase), Math.sin(phase), 0], rock), qFlat) : air_q;
   return { center, q, done: false };
 }
 

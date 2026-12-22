@@ -31,7 +31,7 @@ import { assemblyDelays, type AssemblyParams } from './assembly';
 import { layoutWords, type WordInstances } from '../utils/wordLayout';
 import { WORDS, atlasCell, atlasLayout, instancesByGroup } from './words';
 import {
-  HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose,
+  HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose, settleRest,
   type GroupIndex, type PetalStats, type RestPose,
 } from './pluck';
 import {
@@ -787,6 +787,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         protectThin: true,
         shapes: true,
         gaps: headGaps(grid),
+        solidHeads: true,
+        flow: seconds(performance.now()),
       },
       (col, row, glyph, r, g, b) => {
         const key = quantKey(r, g, b);
@@ -1120,7 +1122,10 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
       hiddenGroups[groupId] = 1;
       setGroupState(groupId, 1);
-      pluckedR.push({ groupId, idx, stats, rest: restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest), at: 0, t0: performance.now(), done: false });
+      const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
+      const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius }));
+      for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04 }); // keep clear of stems
+      pluckedR.push({ groupId, idx, stats, rest: settleRest(pref, stats, taken), at: 0, t0: performance.now(), done: false });
       clearHover();
       rebuildPlucked();
     },

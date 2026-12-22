@@ -484,6 +484,23 @@ export interface ResolveOptions {
   shapes?: boolean;
   /** Cells to leave empty (from headGaps). */
   gaps?: Uint8Array;
+  /** Time in seconds. When set, glyphs ripple along the ramp and a light pulse travels down the flower. */
+  flow?: number;
+  /** Flower heads skip depth thinning and never fall below HEAD_MIN_BRIGHTNESS, so the shape stays solid. */
+  solidHeads?: boolean;
+}
+
+export const HEAD_MIN_BRIGHTNESS = 0.45;
+
+/**
+ * Data-stream motion for one cell: `step` shifts the ramp index by -1, 0 or +1, `glow` (>= 1) is a narrow bright band.
+ * Only the look of a filled cell changes, never which cells are filled, so the silhouette holds still.
+ */
+export function flowAt(col: number, row: number, t: number): { step: number; glow: number } {
+  const stream = hash01(col, 7);
+  const step = Math.round(Math.sin(2 * Math.PI * (t * (0.9 + 0.6 * stream) - row * 0.13 + stream)));
+  const band = Math.max(0, Math.sin(2 * Math.PI * (t * 0.55 - row * 0.055 - col * 0.012)));
+  return { step, glow: 1 + 0.55 * Math.pow(band, 8) };
 }
 
 export type CellVisitor = (col: number, row: number, glyph: string, r: number, g: number, b: number) => void;
@@ -499,7 +516,8 @@ export function resolveCells(grid: CellGrid, o: ResolveOptions, visit: CellVisit
       if (!(w > 0)) continue;
       const dn = depthNorm(grid.depth[idx], o.near, o.far);
       const thin = !!o.protectThin && isThinPart(grid.part[idx]);
-      if (!thin && !keepCell(col, row, dn, o.depthFade)) continue;
+      const head = !!o.solidHeads && isHeadPart(grid.part[idx]);
+      if (!thin && !head && !keepCell(col, row, dn, o.depthFade)) continue;
       let b = grid.sumV[idx] / w;
       if (o.stretch) b = clamp01((b - 0.1) / 0.8);
       if (o.depthContrast) b *= 1 - o.depthContrast * dn;
@@ -513,15 +531,18 @@ export function resolveCells(grid: CellGrid, o: ResolveOptions, visit: CellVisit
       const isEdge = !!o.edges && grid.edge[idx] === 1;
       if (isEdge) colourMul *= EDGE_DIM;
       if (thin) b = Math.max(b, THIN_MIN_BRIGHTNESS);
+      if (head) b = Math.max(b, HEAD_MIN_BRIGHTNESS);
+      const fl = o.flow === undefined ? null : flowAt(col, row, o.flow);
       let gi = glyphIndex(b, o.glyphs.length);
       if (isEdge) gi = Math.max(0, gi - EDGE_STEPS);
       if (thin && o.glyphs.length > 1) gi = Math.max(gi, 1);
+      if (fl && o.glyphs.length > 2) gi = Math.max(1, Math.min(o.glyphs.length - 1, gi + fl.step));
       let glyph = o.glyphs.length === 0 ? ' ' : o.glyphs[gi];
       const part = grid.part[idx];
       if (o.shapes) {
         if (o.gaps && o.gaps[idx] === 1) continue; // a clear line between neighbouring heads
         if (part === PART_STEM) glyph = stemGlyph(grid, col, row);
-        else if (part === PART_LEAF) glyph = LEAF_GLYPHS[glyphIndex(b, LEAF_GLYPHS.length)];
+        else if (part === PART_LEAF) glyph = LEAF_GLYPHS[Math.max(0, Math.min(LEAF_GLYPHS.length - 1, glyphIndex(b, LEAF_GLYPHS.length) + (fl ? fl.step : 0)))];
         if (isThinPart(part) && touchesHead(grid, col, row)) colourMul *= 0.55;
       }
       if (glyph.trim() === '') continue;
@@ -535,6 +556,12 @@ export function resolveCells(grid: CellGrid, o: ResolveOptions, visit: CellVisit
         g = ((grid.sumG[idx] / w) * (1 - fade) + o.bg[1] * fade) * colourMul;
         bl = ((grid.sumB[idx] / w) * (1 - fade) + o.bg[2] * fade) * colourMul;
       }
+      if (head && o.colorMode === 'source') {
+        // lift dim petals toward full strength without changing their hue
+        const top = Math.max(r, g, bl);
+        if (top > 0 && top < 0.6) { const k = 0.6 / top; r *= k; g *= k; bl *= k; }
+      }
+      if (fl) { r = clamp01(r * fl.glow); g = clamp01(g * fl.glow); bl = clamp01(bl * fl.glow); }
       visit(col, row, glyph, r, g, bl);
       shown++;
     }

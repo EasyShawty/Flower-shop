@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDGE_DIM, THIN_MIN_BRIGHTNESS, fillThinGaps, flagDepthEdges, flowerTint } from '../../src/rendering/ascii';
+import { EDGE_DIM, THIN_MIN_BRIGHTNESS, fillThinGaps, flagDepthEdges, flowerTint, flowAt } from '../../src/rendering/ascii';
 import {
   AsciiRasterizer, SHADE, depthNorm, dimmedBrightness, dropProbability, glyphFor, glyphIndex, hash01,
   keepCell, keyToCss, litFactor, monoColor, quantKey, resolveCells, toGlyphs, type RasterInput, type ResolveOptions,
@@ -368,5 +368,18 @@ describe('separate shapes', () => {
     expect(draw(g)).toEqual([draw(g)[0], draw(g)[0]]);
     for (const line of draw(g)) { expect(line[3]).toBe(' '); expect(line[2]).not.toBe(' '); expect(line[4]).not.toBe(' '); }
     expect(draw(grid(['HHHHHH']))[0]).not.toContain(' '); // one flower: no gaps inside a head
+  });
+});
+
+describe('flow', () => {
+  it('moves over time but stays within one ramp step and never darkens', () => {
+    let changed = 0;
+    for (let row = 0; row < 40; row++) {
+      const a = flowAt(3, row, 0), b = flowAt(3, row, 0.4);
+      expect([-1, 0, 1]).toContain(a.step === 0 ? 0 : a.step);
+      expect(a.glow).toBeGreaterThanOrEqual(1);
+      if (a.step !== b.step) changed++;
+    }
+    expect(changed).toBeGreaterThan(10);
   });
 });

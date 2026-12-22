@@ -3,7 +3,7 @@ import { PartId, StudioError } from '../../src/contracts/types';
 import { makeFakeBouquet } from '../../src/rendering/dev/fakeCloud';
 import { computeFlowerPhysics } from '../../src/rendering/physics';
 import {
-  HOVER, HoverTracker, PLUCK, PLUCK_TOTAL_SEC, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose,
+  HOVER, HoverTracker, PLUCK, PLUCK_TOTAL_SEC, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose, settleRest,
 } from '../../src/rendering/pluck';
 
 const cloud = makeFakeBouquet({ flowers: 3, totalPoints: 60_000, seed: 2 });
@@ -139,5 +139,24 @@ describe('pickPetal', () => {
     expect(pickPetal({ ...args, px: 100, py: 100 })).toBeNull();
     const sx = 100 + 100 * f * (0.4 / 5.08); // bent to x = 0.4, z = 0.92 (depth 5.08)
     expect(pickPetal({ ...args, px: sx, py: 100 })).toBe(3);
+  });
+});
+
+describe('resting petals', () => {
+  it('never overlap each other and never go through the floor', () => {
+    const floor = 0;
+    const taken: { x: number; y: number; r: number }[] = [];
+    for (const g of petalGroups.slice(0, 60)) {
+      const idx = groupIndices(gi, g);
+      const stats = petalStats(idx, cloud.positions, cloud.normals, cloud.tangents);
+      const rest = settleRest(restPose(g, 0, 0, floor), stats, taken);
+      for (const d of taken) expect(Math.hypot(rest.x - d.x, rest.y - d.y)).toBeGreaterThanOrEqual(rest.r + d.r);
+      taken.push(rest);
+      const out = { positions: new Float32Array(idx.length * 3), normals: new Float32Array(idx.length * 3), tangents: new Float32Array(idx.length * 3) };
+      for (const t of [1.2, 1.25, PLUCK_TOTAL_SEC + 1]) {
+        applyPose(idx, stats, petalPose(stats, rest, g, t), cloud, out, 0);
+        for (let j = 0; j < idx.length; j++) expect(out.positions[j * 3 + 2]).toBeGreaterThan(floor - 1e-4);
+      }
+    }
   });
 });
