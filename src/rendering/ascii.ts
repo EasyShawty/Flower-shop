@@ -568,6 +568,10 @@ export function resolveCells(grid: CellGrid, o: ResolveOptions, visit: CellVisit
         const top = Math.max(r, g, bl);
         if (top > 0 && top < 0.6) { const k = 0.6 / top; r *= k; g *= k; bl *= k; }
       }
+      // outline the flower: cells on the edge of the shape are drawn brighter
+      const edge = head && (col === 0 || row === 0 || col === grid.cols - 1 || row === grid.rows - 1 ||
+        grid.part[idx - 1] === 255 || grid.part[idx + 1] === 255);
+      if (edge) { r = clamp01(r * 1.35); g = clamp01(g * 1.35); bl = clamp01(bl * 1.35); }
       if (fl) { r = clamp01(r * fl.glow); g = clamp01(g * fl.glow); bl = clamp01(bl * fl.glow); }
       visit(col, row, glyph, r, g, bl);
       shown++;
