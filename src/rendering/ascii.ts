@@ -133,6 +133,8 @@ export interface RasterInput {
   /** Optional per-point flower slot and PartId (for tinting, thin-part rules and bending). */
   flowers?: ArrayLike<number>;
   parts?: ArrayLike<number>;
+  /** Stem sway (same maths as the shader's bend). */
+  bend?: { pivots: ArrayLike<number>; tilt: ArrayLike<number> };
   /** Optional brush touches (same maths as physics.brushOffset); `now` in seconds. */
   brush?: { field: BrushField; now: number };
   /** Optional per-point groupId, with groups marked 1 in `hiddenGroups` skipped (plucked petals) and `hiGroup` brightened. */
@@ -258,6 +260,11 @@ export class AsciiRasterizer {
         px += tmp[0]; py += tmp[1]; pz += tmp[2];
         fade = assemblyFade(tmp[3]);
         if (fade <= 0) continue; // not arrived yet: invisible
+      }
+      if (inp.bend && flowersIn) {
+        const f = flowersIn[li] as number, q = inp.bend.pivots;
+        const h = Math.max(0, pz - q[f * 4 + 2]), w = h * h * q[f * 4 + 3];
+        px += inp.bend.tilt[f * 2] * w; py += inp.bend.tilt[f * 2 + 1] * w;
       }
       let vx = m[0] * px + m[4] * py + m[8] * pz + m[12];
       let vy = m[1] * px + m[5] * py + m[9] * pz + m[13];

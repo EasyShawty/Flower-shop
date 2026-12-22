@@ -28,6 +28,13 @@ uniform float uHiGroup;     // hover highlight groupId (-1 = none)
 uniform vec4  uTouch[${BRUSH.maxStamps}];     // brush stamps: x px, y px, radius px, start time
 uniform vec4  uTouchDir[${BRUSH.maxStamps}];  // brush stamps: dir x, dir y (up), strength
 uniform int   uTouchCount;
+uniform vec4  uPivot[26];   // x, y, z of the stem base, 1 / height
+uniform vec2  uTilt[26];    // tip offset per flower
+vec3 bend(vec3 p, int f) {
+  float h = max(p.z - uPivot[f].z, 0.0);
+  p.xy += uTilt[f] * (h * h * uPivot[f].w);
+  return p;
+}
 uniform float uTime;        // seconds
 uniform vec2  uViewport;    // css px
 
@@ -172,7 +179,7 @@ void main() {
   float d2 = sin(aUv.y * 71.0 - aUv.x * 29.0 + aPart * 0.9);
   vec3 nObj = normalize(aNormal + 0.04 * (d1 * aTangent + d2 * cross(aNormal, aTangent)));
 
-  vec4 mv = modelViewMatrix * vec4(position + a.xyz, 1.0);
+  vec4 mv = modelViewMatrix * vec4(bend(position + a.xyz, fi), 1.0);
   mv.xy += brushOffset(projectionMatrix * mv, aPart, aGroup);
 
   vec3 n = normalize(normalMatrix * nObj);
@@ -215,6 +222,7 @@ attribute vec3 iNor;
 attribute vec3 iColor;
 attribute vec2 iAO;
 attribute float iPart;
+attribute float iFlower;
 attribute float iGroup;
 attribute float iWord;
 attribute float iSize;
@@ -229,7 +237,7 @@ varying float vFade;
 void main() {
   vec4 a = assembly(int(iIndex + 0.5), iDelay, iState);
   vFade = smoothstep(0.0, 1.0, a.w / 0.8);
-  vec4 centre = modelViewMatrix * vec4(iPos + a.xyz, 1.0);
+  vec4 centre = modelViewMatrix * vec4(bend(iPos + a.xyz, int(iFlower + 0.5)), 1.0);
   vec3 n = normalize(normalMatrix * iNor);
   vec3 t = normalize(normalMatrix * iTan);
   vec3 v = normalize(-centre.xyz);

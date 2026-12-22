@@ -109,7 +109,8 @@ export function layoutWords(cloud: PointCloud, o: WordLayoutOptions): WordInstan
   for (let j = 0; j < need; j++) chosen.push(edge[j]);
   chosen.sort((a, b) => keys[a] - keys[b] || a - b); // selection order
 
-  sentenceOrder(cloud, chosen);
+  const rank = new Map<number, number>();
+  sentenceOrder(cloud, [...chosen]).forEach((i, r) => rank.set(i, r));
 
   // ---- outputs
   const out: WordInstances = {
@@ -127,7 +128,7 @@ export function layoutWords(cloud: PointCloud, o: WordLayoutOptions): WordInstan
     const m = j * 3;
     const s = i * 3;
     out.source[j] = i;
-    out.wordIndex[j] = j % words;
+    out.wordIndex[j] = rank.get(i)! % words; // words read in sentence order
     out.position[m] = cloud.positions[s];
     out.position[m + 1] = cloud.positions[s + 1];
     out.position[m + 2] = cloud.positions[s + 2];
@@ -181,7 +182,7 @@ export function layoutWords(cloud: PointCloud, o: WordLayoutOptions): WordInstan
  * Reorders the chosen points so consecutive words read along a line: petal by petal, in angular lanes,
  * each lane running from the petal edge (far from the flower's head centre) inward.
  */
-function sentenceOrder(cloud: PointCloud, chosen: number[]): void {
+function sentenceOrder(cloud: PointCloud, chosen: number[]): number[] {
   const P = cloud.positions;
   const slot = (i: number) => cloud.flowerIds?.[i] ?? 0;
   const sum = new Map<number, number[]>();
@@ -198,6 +199,7 @@ function sentenceOrder(cloud: PointCloud, chosen: number[]): void {
     key.set(i, [cloud.groupIds[i], Math.round(Math.atan2(dy, dx) * 8), -Math.hypot(dx, dy, dz)]);
   }
   chosen.sort((a, b) => { const x = key.get(a)!, y = key.get(b)!; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || a - b; });
+  return chosen;
 }
 
 function emptyInstances(): WordInstances {

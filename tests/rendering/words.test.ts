@@ -13,7 +13,7 @@ describe('word selection (layoutWords, as the renderer calls it)', () => {
     const a = layoutWords(c7, opts), b = layoutWords(c7, opts);
     expect(Array.from(a.source)).toEqual(Array.from(b.source));
     expect(a.count).toBeLessThanOrEqual(8000);
-    for (let k = 0; k < 40; k++) expect(a.wordIndex[k]).toBe(k % 6);
+    expect(new Set(a.wordIndex).size).toBe(6);
     expect(layoutWords(c7, { ...opts, density: 1 }).count).toBe(8000);
     const more = layoutWords(c7, { ...opts, density: 0.015 }), fewer = layoutWords(c7, { ...opts, density: 0.005 });
     expect(Array.from(more.source.slice(0, fewer.count))).toEqual(Array.from(fewer.source)); // raising density only adds

@@ -35,7 +35,7 @@ import {
   type GroupIndex, type PetalStats, type RestPose,
 } from './pluck';
 import {
-  BRUSH, BrushField, PointerTracker, brushStrength, computeFlowerPhysics, nextAutoRotate,
+  BRUSH, BrushField, SwayField, PointerTracker, brushStrength, computeFlowerPhysics, nextAutoRotate,
   type AutoRotateState, type FlowerPhysics,
 } from './physics';
 import { DEFAULT_BOUNDS, DEFAULT_VIEW_DIRECTION, computeBounds, fitView, frameDistance, type Bounds } from './framing';
@@ -106,6 +106,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
 
   const SLOTS = MAX_FLOWERS + 1; // the last slot belongs to plucked petals: no bend, full detail
   const brush = new BrushField();
+  const sway = new SwayField();
+  let lastSway = 0, lastKnock = 0;
   const clock0 = performance.now();
   const seconds = (ms: number) => (ms - clock0) / 1000;
   const uKeepArr = new Float32Array(SLOTS).fill(1);
@@ -114,6 +116,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     vertexShader: POINTS_VERTEX,
     fragmentShader: POINTS_FRAGMENT,
     uniforms: {
+      uPivot: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
+      uTilt: { value: sway.tilt },
       uTouch: { value: brush.touch },
       uTouchDir: { value: brush.dir },
       uTouchCount: { value: 0 },
@@ -604,6 +608,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const n = inst.count;
     const ao = new Float32Array(n * 2), part = new Float32Array(n), group = new Float32Array(n), word = new Float32Array(n);
     const index = new Float32Array(n), delay = new Float32Array(n), state = new Float32Array(n);
+    const wordFlower = new Float32Array(n);
     for (let k = 0; k < n; k++) {
       const i = inst.source[k];
       ao[k * 2] = src.ao[i * 2]; ao[k * 2 + 1] = src.ao[i * 2 + 1];
@@ -612,6 +617,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       word[k] = inst.wordIndex[k];
       index[k] = i;
       delay[k] = delaysArr ? delaysArr[i] : 0;
+      wordFlower[k] = src.flowers[i];
     }
     const pos = inst.position.slice(), tan = inst.tangent.slice(), nor = inst.normal.slice();
     const geo = new THREE.InstancedBufferGeometry();
@@ -622,6 +628,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     add('iPart', part, 1); add('iGroup', group, 1); add('iWord', word, 1); add('iSize', inst.size, 1);
     add('iIndex', index, 1); add('iDelay', delay, 1); add('iState', state, 1);
     geo.instanceCount = n;
+    geo.setAttribute('iFlower', new THREE.InstancedBufferAttribute(wordFlower, 1));
     wordsObj = new THREE.Mesh(geo, wordsMat!);
     wordsObj.frustumCulled = false;
     wordsObj.visible = n > 0;
@@ -674,8 +681,44 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       }
     }
     brush.update(t);
+    const dt = Math.max(0, t - lastSway);
+    lastSway = t;
+    const v = tracker.velocity(nowMs);
+    const power = style.physics && !asm.active ? brushStrength(v.speed) : 0;
+    if (power > 0 && points && physicsInfo) {
+      const g = runPick(tracker.x, tracker.y);
+      if (g !== null && groupIdx) {
+        // screen direction -> model x, y
+        const e = camera.matrixWorld.elements, c = Math.cos(points.rotation.z), n = Math.sin(points.rotation.z);
+        const wx = (e[0] * v.vx - e[4] * v.vy) / v.speed, wy = (e[1] * v.vx - e[5] * v.vy) / v.speed;
+        sway.kick(groupIdx.flower[g], (c * wx + n * wy) * power * 0.25, (c * wy - n * wx) * power * 0.25, physicsInfo);
+        if (power >= 1 && nowMs - lastKnock > 700) { lastKnock = nowMs; doPluck(g); }
+      }
+    }
+    sway.step(dt);
     material.uniforms.uTouchCount.value = brush.count;
   }
+
+  function doPluck(groupId: number): void {
+    if (disposed) return;
+    const res = pluckMgr.pluck(groupId, performance.now()); // throws INVALID_PARAM for unknown / non-petal groups
+    if (res !== 'ok' || !groupIdx || !src) return; // already plucked (idempotent) or the 200 cap is reached
+    const idx = groupIndices(groupIdx, groupId);
+    const flower = groupIdx.flower[groupId];
+    const stats = petalStats(idx, src.positions, src.normals, src.tangents);
+    const pi = physicsInfo ? physicsInfo[flower] : null;
+    const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
+    hiddenGroups[groupId] = 1;
+    setGroupState(groupId, 1);
+    const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
+    const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius, top: (r.rest as { top?: number }).top }));
+    for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04, top: undefined }); // keep clear of stems
+    pluckedR.push({ groupId, idx, stats, rest: settleRest(pref, stats, taken), at: 0, t0: performance.now(), done: false });
+    clearHover();
+    rebuildPlucked();
+  }
+
+  const swayPivots = (): Float32Array => Float32Array.from((material.uniforms.uPivot.value as THREE.Vector4[]).flatMap((p) => [p.x, p.y, p.z, p.w]));
 
   function pokeFlower(flower: number, dx: number, dy: number, strength: number): void {
     const p = physicsInfo?.[flowerSlot(flower)];
@@ -754,6 +797,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       slab: bounds.radius * 0.06,
       flowers: cloudData.flowers,
       parts: cloudData.parts,
+      bend: { pivots: swayPivots(), tilt: sway.tilt },
       brush: final ? undefined : { field: brush, now: seconds(performance.now()) },
       groups: cloudData.groups,
       hiddenGroups,
@@ -951,6 +995,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       geometry.setAttribute('aFlower', new THREE.BufferAttribute(flowerSlots, 1));
       geometry.setAttribute('aGroup', new THREE.BufferAttribute(groupIds, 1));
       physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
+      sway.clear();
+      physicsInfo.forEach((p, s) => (material.uniforms.uPivot.value as THREE.Vector4[])[s]?.set(p.pivotX, p.pivotY, p.pivotZ, 1 / p.height));
       const delays = assemblyDelays(cloud.positions, cloud.partIds, flowerSlots, n, physicsInfo);
       const newState = new Uint8Array(n);
       const newStateAttr = new THREE.BufferAttribute(newState, 1);
@@ -1113,22 +1159,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     },
 
     pluckPart(groupId: number): void {
-      if (disposed) return;
-      const res = pluckMgr.pluck(groupId, performance.now()); // throws INVALID_PARAM for unknown / non-petal groups
-      if (res !== 'ok' || !groupIdx || !src) return; // already plucked (idempotent) or the 200 cap is reached
-      const idx = groupIndices(groupIdx, groupId);
-      const flower = groupIdx.flower[groupId];
-      const stats = petalStats(idx, src.positions, src.normals, src.tangents);
-      const pi = physicsInfo ? physicsInfo[flower] : null;
-      const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
-      hiddenGroups[groupId] = 1;
-      setGroupState(groupId, 1);
-      const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
-      const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius, top: (r.rest as { top?: number }).top }));
-      for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04 }); // keep clear of stems
-      pluckedR.push({ groupId, idx, stats, rest: settleRest(pref, stats, taken), at: 0, t0: performance.now(), done: false });
-      clearHover();
-      rebuildPlucked();
+      doPluck(groupId);
     },
 
     restorePlucked(): void {

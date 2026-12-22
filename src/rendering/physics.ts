@@ -197,3 +197,28 @@ export function nextAutoRotate(s: AutoRotateState, pointerDown: boolean, dtMs: n
   const lin = Math.min(1, (since - AUTO_ROTATE.pauseAfterUpMs) / AUTO_ROTATE.rampMs);
   return { factor: lin * lin * (3 - 2 * lin), sinceUpMs: since };
 }
+
+/** Stem sway: one damped spring per flower. Tip offset grows with height squared, so the base never moves. */
+export class SwayField {
+  readonly tilt = new Float32Array((MAX_FLOWERS + 1) * 2);
+  private vel = new Float32Array((MAX_FLOWERS + 1) * 2);
+  /** Push one flower (velocity in model x, y); flowers with heads close by get a smaller nudge. */
+  kick(slot: number, vx: number, vy: number, flowers: ReadonlyArray<FlowerPhysics>): void {
+    const a = flowers[slot];
+    if (!a?.exists) return;
+    flowers.forEach((b, s) => {
+      if (!b.exists) return;
+      const k = s === slot ? 1 : Math.hypot(a.headX - b.headX, a.headY - b.headY) < 1.5 * (a.headRadius + b.headRadius) ? 0.3 : 0;
+      this.vel[s * 2] += vx * k; this.vel[s * 2 + 1] += vy * k;
+    });
+  }
+  /** Damping ratio 0.6: springs back with one small overshoot. */
+  step(dt: number): void {
+    const h = Math.min(dt, 0.05);
+    for (let i = 0; i < this.tilt.length; i++) {
+      this.vel[i] += (-81 * this.tilt[i] - 10.8 * this.vel[i]) * h;
+      this.tilt[i] = Math.max(-0.25, Math.min(0.25, this.tilt[i] + this.vel[i] * h));
+    }
+  }
+  clear(): void { this.tilt.fill(0); this.vel.fill(0); }
+}
