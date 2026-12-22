@@ -261,7 +261,7 @@ export class AsciiRasterizer {
         fade = assemblyFade(tmp[3]);
         if (fade <= 0) continue; // not arrived yet: invisible
       }
-      if (inp.bend && flowersIn) {
+      if (inp.bend && flowersIn && inp.parts?.[li] !== 5) { // the paper wrap stays still
         const f = flowersIn[li] as number, q = inp.bend.pivots;
         const h = Math.max(0, pz - q[f * 4 + 2]), w = h * h * q[f * 4 + 3];
         px += inp.bend.tilt[f * 2] * w; py += inp.bend.tilt[f * 2 + 1] * w;

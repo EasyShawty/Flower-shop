@@ -179,7 +179,7 @@ void main() {
   float d2 = sin(aUv.y * 71.0 - aUv.x * 29.0 + aPart * 0.9);
   vec3 nObj = normalize(aNormal + 0.04 * (d1 * aTangent + d2 * cross(aNormal, aTangent)));
 
-  vec4 mv = modelViewMatrix * vec4(bend(position + a.xyz, fi), 1.0);
+  vec4 mv = modelViewMatrix * vec4(aPart > 4.5 ? position + a.xyz : bend(position + a.xyz, fi), 1.0);
   mv.xy += brushOffset(projectionMatrix * mv, aPart, aGroup);
 
   vec3 n = normalize(normalMatrix * nObj);
@@ -237,7 +237,7 @@ varying float vFade;
 void main() {
   vec4 a = assembly(int(iIndex + 0.5), iDelay, iState);
   vFade = smoothstep(0.0, 1.0, a.w / 0.8);
-  vec4 centre = modelViewMatrix * vec4(bend(iPos + a.xyz, int(iFlower + 0.5)), 1.0);
+  vec4 centre = modelViewMatrix * vec4(iPart > 4.5 ? iPos + a.xyz : bend(iPos + a.xyz, int(iFlower + 0.5)), 1.0);
   vec3 n = normalize(normalMatrix * iNor);
   vec3 t = normalize(normalMatrix * iTan);
   vec3 v = normalize(-centre.xyz);

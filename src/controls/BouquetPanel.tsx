@@ -60,8 +60,8 @@ export function WrapPanel(props: {
       />
       {on && (
         <div className="ctl-field">
-          {colour('wrapColor', 'Paper colour', '#d9c3a0')}
-          {colour('ribbonColor', 'Ribbon colour', '#e86a92')}
+          {colour('wrapColor', 'Paper colour', '#d8bc94')}
+          {colour('ribbonColor', 'Ribbon colour', '#9b2f4d')}
         </div>
       )}
     </Section>

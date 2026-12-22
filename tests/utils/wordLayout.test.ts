@@ -30,7 +30,7 @@ describe('layoutWords', () => {
     expect(layoutWords(cloud, { density: 1, words: 3, max: 1e9 }).count).toBe(cloud.count);
   });
 
-  it('is stable and monotone: raising density only ADDS points (prefix), words/sizes unchanged', () => {
+  it('is stable and monotone: raising density only ADDS points (prefix), sizes unchanged', () => {
     const lo = layoutWords(cloud, { density: 0.02, words: 6 });
     const mid = layoutWords(cloud, { density: 0.05, words: 6 });
     const hi = layoutWords(cloud, { density: 0.15, words: 6 });
@@ -42,15 +42,16 @@ describe('layoutWords', () => {
       [lo, hi],
     ] as const) {
       expect(same(a.source, b.source.subarray(0, a.count))).toBe(true);
-      expect(same(a.wordIndex, b.wordIndex.subarray(0, a.count))).toBe(true);
       expect(same(a.size, b.size.subarray(0, a.count))).toBe(true);
     }
     expect(new Set(hi.source).size).toBe(hi.count); // no duplicates
   });
 
-  it('words are cyclic in selection order', () => {
+  it('every word is used equally often (they follow sentence order, not selection order)', () => {
     const r = layoutWords(cloud, { density: 0.05, words: 7 });
-    for (let k = 0; k < r.count; k++) expect(r.wordIndex[k]).toBe(k % 7);
+    const used = new Array<number>(7).fill(0);
+    for (let k = 0; k < r.count; k++) used[r.wordIndex[k]]++;
+    expect(Math.max(...used) - Math.min(...used)).toBeLessThanOrEqual(1);
   });
 
   it('copies position/colour from the source point; size in 0.7..1.3', () => {

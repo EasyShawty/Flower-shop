@@ -1059,12 +1059,14 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       assertModeSupported(patch); // throws NOT_IMPLEMENTED for 'words'; nothing is applied
       const prevMode = style.mode;
       const prevQuality = style.quality;
+      const prevLoad = style.loadStyle;
       const prevWords = `${style.words.join('\u0001')}|${style.wordDensity}|${style.wordSize}`;
       style = clampStyle(patch, style);
       gl.setClearColor(style.background, 1);
       if (style.mode !== prevMode) applyMode();
       else if (style.mode === 'words' && prevWords !== `${style.words.join('\u0001')}|${style.wordDensity}|${style.wordSize}`) syncWords();
       if (style.quality !== prevQuality) refreshPixelRatio();
+      if (style.loadStyle !== prevLoad && cloudRef) this.setPointCloud(cloudRef); // new load order
     },
 
     getStyle(): Readonly<RenderStyle> {

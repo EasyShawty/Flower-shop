@@ -123,7 +123,7 @@ export function computeFlowerPhysics(
   const n = new Uint32Array(MAX_FLOWERS);
   for (let i = 0; i < count; i++) {
     const z = positions[i * 3 + 2];
-    if (!Number.isFinite(z)) continue;
+    if (!Number.isFinite(z) || partIds[i] === 5) continue; // the paper wrap is not part of flower 0
     const s = flowerSlot(slots[i]);
     n[s]++;
     if (z < zmin[s]) zmin[s] = z;
@@ -132,6 +132,7 @@ export function computeFlowerPhysics(
   const px = new Float64Array(MAX_FLOWERS), py = new Float64Array(MAX_FLOWERS), pn = new Uint32Array(MAX_FLOWERS);
   const hx = new Float64Array(MAX_FLOWERS), hy = new Float64Array(MAX_FLOWERS), hz = new Float64Array(MAX_FLOWERS), hn = new Uint32Array(MAX_FLOWERS);
   for (let i = 0; i < count; i++) {
+    if (partIds[i] === 5) continue;
     const s = flowerSlot(slots[i]);
     const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
     if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) continue;
