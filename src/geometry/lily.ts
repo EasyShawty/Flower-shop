@@ -28,6 +28,7 @@ import {
   type Vec3,
 } from './math';
 import { leafSpecs, type LeafSpec } from './leaf';
+import { leafPalette, petalPalette, stemPalette } from './palette';
 import { createSurface, gridFor, orientFlip, sampleSurface, type SurfaceCfg, type SurfaceFn } from './surface';
 import { makeStem, sampleTube } from './stem';
 import type { GridPlan, LeafPlan, Plan, PlanOptions } from './plan';
@@ -100,18 +101,19 @@ function makeTepalColour(base: RGB, sec: RGB | undefined, inner: boolean, o: num
     spots.push({ s, u, rs: sz * 1.6, ru: sz * 2.6 });
   }
   const midPhase = vr.range(0, TAU);
+  const toneAt = petalPalette(base);
   const spotFade = smoothstep(0.1, 0.55, o); // a bud is plain; spots appear as it opens
   return (s, u) => {
     // body
-    let c: RGB = scaleRgb(base, jitter * (0.97 + 0.05 * s));
+    let c: RGB = toneAt(smoothstep(0, 1, s), jitter * (inner ? 0.9 : 1), 0); // inner deeper
     // green-yellow throat at the base
-    c = mixRgb(c, [0.78, 0.9, 0.5], (1 - smoothstep(0, 0.3, s)) * 0.55);
+    c = mixRgb(c, [0.66, 0.82, 0.24], (1 - smoothstep(0, 0.28, s)) * 0.6);
     // faint colour toward the tip and rim (from the secondary colour)
     const edge = smoothstep(0.82, 1, Math.max(s, Math.abs(u)));
     c = mixRgb(c, tipCol, 0.35 * smoothstep(0.6, 1, s) + 0.12 * edge);
     // soft midrib: slightly lighter on outer tepals, a darker groove on inner ones
     const mid = Math.exp(-((u / 0.07) ** 2)) * (1 - 0.4 * s) * (0.8 + 0.2 * Math.sin(midPhase + 6 * s));
-    c = inner ? scaleRgb(c, 1 - 0.05 * mid) : mixRgb(c, [0.9, 0.96, 0.75], 0.3 * mid);
+    c = inner ? scaleRgb(c, 1 - 0.08 * mid) : mixRgb(c, [0.82, 0.9, 0.45], 0.2 * mid);
     // parallel veins, very faint
     const vein = Math.pow(Math.abs(Math.sin(u * 7.5 + 1.1 * Math.sin(3 * s))), 14);
     c = scaleRgb(c, 1 - 0.035 * vein * smoothstep(0.05, 0.3, s));
@@ -299,15 +301,15 @@ function buildLilyLeaf(
   const jit = clamp(rng.gauss() * 0.04, -0.08, 0.08);
   w.part = PartId.Leaf;
   w.group = group;
+  const shade = leafPalette(scaleRgb(leafColour, 1 + jit), group, clamp((spec.t - 0.15) / 0.65, 0, 1));
   sampleSurface(w, P, {
     ...plan.leaflet,
     rng,
     flip,
     colour: (s, u) => {
-      const base = scaleRgb(leafColour, (0.74 + 0.32 * s) * (1 + jit));
-      const mid = Math.exp(-((u / 0.07) ** 2));
+      const mid = Math.exp(-((u / 0.06) ** 2));
       const par = Math.pow(Math.abs(Math.sin(u * 9)), 12); // parallel veins
-      return scaleRgb(base, 1 - 0.3 * mid - 0.08 * par);
+      return shade(s, mid, 0.75 * par, 0.6 * par);
     },
   });
   return group + 1;
@@ -444,13 +446,14 @@ export function generateLily(p: FlowerParams, plan: Plan): PointCloud {
   sw.part = PartId.Stem;
   sw.group = 0;
   const srng = rng.fork('stem');
+  const stemShade = stemPalette(leafCol);
   sampleTube(
     sw,
     { pos: stem.C, tan: stem.T, radius: stem.radius, ref: [0, 1, 0] },
     plan.stem.nt,
     plan.stem.nth,
     srng,
-    (t) => mixRgb(scaleRgb(leafCol, 0.62 + 0.4 * t + (srng.next() - 0.5) * 0.05), [0.8, 0.95, 0.55], 0.1 * t),
+    (t, a) => stemShade(t, a, (srng.next() - 0.5) * 0.06),
   );
   const clouds: PointCloud[] = [headW, sw.finish()];
 

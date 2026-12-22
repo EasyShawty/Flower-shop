@@ -23,7 +23,7 @@ function mediaBlock(css: string, header: string): string {
 /** Declarations of the rule whose selector list contains `selector` inside `css`. */
 function rulesFor(css: string, selector: string): string {
   const out: string[] = [];
-  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const sels = (m[1] ?? '').split(',').map((x) => x.trim());
     if (sels.includes(selector)) out.push(m[2] ?? '');
   }
@@ -73,9 +73,9 @@ describe('no horizontal scroll at 390 and 768 px (CSS text)', () => {
   it('no fixed min-width wider than a phone', () => {
     for (const m of STUDIO_CSS.matchAll(/(?<!\()min-width:\s*(\d+)px\s*;/g)) expect(Number(m[1])).toBeLessThanOrEqual(390);
   });
-  it('at 768 px the desktop layout applies: the drawer rules stop at 640 px and the panel is 290 px', () => {
+  it('at 768 px the desktop layout applies: the drawer rules stop at 640 px and the panel is a slim overlay', () => {
     expect(STUDIO_CSS).toMatch(/@media \(max-width: 640px\)/);
-    expect(rulesFor(STUDIO_CSS, '.studio-panel')).toMatch(/width:\s*290px/);
+    expect(rulesFor(STUDIO_CSS, '.studio-panel')).toMatch(/width:\s*var\(--panel-w\)/);
   });
   it('HUD is kept clear of the corner buttons and the busy pill moves below it on phones', () => {
     expect(rulesFor(STUDIO_CSS, '.studio-hud')).toMatch(/max-width:\s*calc\(100% - \d+px\)/);

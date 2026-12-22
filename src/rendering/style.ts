@@ -19,8 +19,8 @@ export const STYLE_LIMITS = {
 
 const MODES: readonly RenderMode[] = ['points', 'ascii', 'words'];
 
-/** Modes the renderer can draw. Add 'words' here when R3 lands. */
-export const IMPLEMENTED_MODES: readonly RenderMode[] = ['points', 'ascii'];
+/** Modes the renderer can draw (all of them since v1.6). */
+export const IMPLEMENTED_MODES: readonly RenderMode[] = ['points', 'ascii', 'words'];
 
 /**
  * Throws StudioError('NOT_IMPLEMENTED') if `patch.mode` is a valid mode that is not drawable yet.

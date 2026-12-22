@@ -2,7 +2,7 @@
  * Small reusable, labelled, keyboard-operable controls (ART 4).
  * Native inputs are used throughout so keyboard and screen-reader behaviour is built in.
  */
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 
 export interface RangeSpec {
   readonly min: number;
@@ -14,6 +14,22 @@ function decimals(step: number): number {
   const s = String(step);
   const i = s.indexOf('.');
   return i < 0 ? 0 : s.length - i - 1;
+}
+
+/** How far along its range a value is (for the filled part of the slider track). */
+function fillPercent(value: number, range: RangeSpec): number {
+  if (!Number.isFinite(value) || range.max <= range.min) return 0;
+  return Math.round(Math.min(1, Math.max(0, (value - range.min) / (range.max - range.min))) * 100);
+}
+
+/** A collapsed section. Native details/summary, so it is keyboard operable and keeps its state. */
+export function Fold(props: { title: string; children: ReactNode }) {
+  return (
+    <details className="ctl-fold">
+      <summary>{props.title}</summary>
+      <div className="ctl-fold-body">{props.children}</div>
+    </details>
+  );
 }
 
 export function Section(props: { title: string; children: ReactNode }) {
@@ -53,6 +69,7 @@ export function SliderField(props: {
         value={Number.isFinite(value) ? value : range.min}
         disabled={disabled}
         aria-valuetext={shown}
+        style={{ '--fill': `${fillPercent(value, range)}%` } as CSSProperties}
         aria-describedby={hint ? hintId : undefined}
         onChange={(e) => onChange(Number(e.currentTarget.value))}
       />

@@ -69,26 +69,32 @@ describe('nextQuality', () => {
 
 describe('resolution drop', () => {
   const frame = 16;
-  it('drops while moving and is back at exactly 1 within 300 ms after movement stops', () => {
+  it('drops at once while moving, holds 250 ms, and is back at exactly 1 within 300 ms', () => {
     let s = { scale: 1, sinceMoveMs: 1e9 };
-    const trace: string[] = [];
-    for (let t = 0; t < 400; t += frame) s = nextResolutionScale(s, true, frame, 0.7);
-    expect(s.scale).toBeCloseTo(0.7, 9);
-    trace.push(`while orbiting: ${quantizeScale(s.scale)}`);
+    s = nextResolutionScale(s, true, frame, 0.7);
+    expect(s.scale).toBe(0.7);
     for (let t = frame; t <= 320; t += frame) {
       s = nextResolutionScale(s, false, frame, 0.7);
-      if (t <= 250) expect(s.scale).toBeCloseTo(0.7, 9); // holds low for 250 ms
+      if (t <= 240) expect(s.scale).toBeCloseTo(0.7, 9);
       if (t >= 300) expect(quantizeScale(s.scale)).toBe(1);
-      if (t === 144 || t === 256 || t === 304) trace.push(`${t} ms after stop: ${quantizeScale(s.scale)}`);
     }
-    console.log('RESOLUTION (simulated 16 ms frames, medium level):', trace.join(' | '));
   });
-  it('level max never drops; tiny movements keep resetting the hold timer', () => {
-    let s = { scale: 1, sinceMoveMs: 1e9 };
-    for (let i = 0; i < 20; i++) s = nextResolutionScale(s, true, 16, QUALITY_PARAMS.max.minScale);
-    expect(s.scale).toBe(1);
-    s = { scale: 0.7, sinceMoveMs: 0 };
-    s = nextResolutionScale(s, false, 200, 0.7); s = nextResolutionScale(s, true, 16, 0.7); s = nextResolutionScale(s, false, 200, 0.7);
+  it('slow frames cannot undo the drop in one step: it stays for at least two still frames (13b)', () => {
+    for (const ms of [200, 400, 1000]) {
+      let s = nextResolutionScale({ scale: 1, sinceMoveMs: 1e9 }, true, ms, 0.8);
+      expect(quantizeScale(s.scale)).toBe(0.8);
+      s = nextResolutionScale(s, false, ms, 0.8);
+      s = nextResolutionScale(s, false, ms, 0.8);
+      expect(quantizeScale(s.scale)).toBe(0.8);
+      s = nextResolutionScale(s, false, ms, 0.8);
+      expect(quantizeScale(s.scale)).toBe(1);
+    }
+  });
+  it("level max never drops; a movement resets the hold", () => {
+    expect(nextResolutionScale({ scale: 1, sinceMoveMs: 1e9 }, true, 16, QUALITY_PARAMS.max.minScale).scale).toBe(1);
+    let s = nextResolutionScale({ scale: 0.7, sinceMoveMs: 0 }, false, 200, 0.7);
+    s = nextResolutionScale(s, true, 16, 0.7);
+    s = nextResolutionScale(s, false, 200, 0.7);
     expect(s.scale).toBeCloseTo(0.7, 9);
     expect(RES.holdMs).toBe(250);
   });
@@ -96,22 +102,5 @@ describe('resolution drop', () => {
     expect(quantizeScale(0.974)).toBe(0.95);
     expect(quantizeScale(0.98)).toBe(1);
     expect(quantizeScale(0.62)).toBe(0.6);
-  });
-});
-
-describe('resolution drop on slow frames (software GL)', () => {
-  it('uses real elapsed time: with 400 ms frames the scale is back at 1 on the first frame after the 250 ms hold', () => {
-    let s = { scale: 1, sinceMoveMs: 1e9 };
-    s = nextResolutionScale(s, true, 400, 0.8);
-    expect(s.scale).toBeCloseTo(0.8, 9);
-    s = nextResolutionScale(s, false, 400, 0.8); // 400 ms since the last movement
-    expect(quantizeScale(s.scale)).toBe(1);
-  });
-  it('at 5 fps (200 ms frames) it recovers within two frames of stopping', () => {
-    let s = { scale: 0.8, sinceMoveMs: 0 };
-    s = nextResolutionScale(s, false, 200, 0.8);
-    expect(quantizeScale(s.scale)).toBe(0.8); // 200 ms < 250 ms hold
-    s = nextResolutionScale(s, false, 200, 0.8);
-    expect(quantizeScale(s.scale)).toBe(1);
   });
 });

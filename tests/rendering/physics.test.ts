@@ -1,86 +1,73 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AUTO_ROTATE, PHYS, PointerTracker, addImpulse, bendOffset, computeFlowerPhysics, createSprings, impulseCoefficients,
-  nextAutoRotate, pointerImpulseScale, stepSprings,
+  AUTO_ROTATE, BRUSH, BrushField, PART_SWAY, PointerTracker, brushOffset, brushStrength, computeFlowerPhysics, nextAutoRotate, rustleEnvelope,
 } from '../../src/rendering/physics';
-import { MAX_FLOWERS } from '../../src/rendering/lod';
 
-const run = (s: ReturnType<typeof createSprings>, seconds: number, dt = 1 / 60) => { for (let t = 0; t < seconds; t += dt) stepSprings(s, dt); };
+const touch = (speed = 2000) => {
+  const f = new BrushField();
+  f.add(100, 100, 40, speed, 0, brushStrength(speed), 0);
+  return f;
+};
+const mag = (v: [number, number]) => Math.hypot(v[0], v[1]);
 
-describe('spring', () => {
-  it('a hit swings out, settles within ~1.2 s and then sleeps', () => {
-    const s = createSprings();
-    addImpulse(s, 0, 1, 0, PHYS.impulseV);
-    let peak = 0;
-    for (let t = 0; t < 1.2; t += 1 / 60) { stepSprings(s, 1 / 60); peak = Math.max(peak, Math.abs(s.tx[0])); }
-    expect(peak).toBeGreaterThan(0.15);
-    expect(peak).toBeLessThanOrEqual(PHYS.maxTilt + 1e-6);
-    expect(Math.abs(s.tx[0])).toBeLessThan(0.03); // settled after 1.2 s
-    run(s, 1.5);
-    expect(s.awake).toBe(false);
-    expect(s.tx[0]).toBe(0);
-    console.log(`SPRING full-speed hit: peak tilt ${peak.toFixed(3)} rad, |tx| at 1.2 s ${Math.abs(s.tx[0]).toExponential(1)}`);
-  });
-  it('is stable with huge dt spikes, repeated impulses, NaN input and the tilt cap', () => {
-    const s = createSprings();
-    for (let i = 0; i < 200; i++) {
-      addImpulse(s, i % 3, Math.cos(i), Math.sin(i), 50);
-      stepSprings(s, i % 7 === 0 ? 5 : i % 5 === 0 ? NaN : 0.016);
-      for (let f = 0; f < MAX_FLOWERS; f++) {
-        expect(Number.isFinite(s.tx[f] + s.ty[f] + s.vx[f] + s.vy[f])).toBe(true);
-        expect(Math.hypot(s.tx[f], s.ty[f])).toBeLessThanOrEqual(PHYS.maxTilt + 1e-4);
-      }
+describe('rustle: quick, well damped', () => {
+  it('peaks at ~0.11 s, has one small overshoot and is settled by 0.65 s, exactly 0 by 0.7 s', () => {
+    let peak = 0, tPeak = 0, trough = 0, crossings = 0, prev = 0, settled = 0;
+    for (let t = 0.001; t < 1; t += 0.001) {
+      const e = rustleEnvelope(t);
+      if (e > peak) { peak = e; tPeak = t; }
+      trough = Math.min(trough, e);
+      if (prev !== 0 && e !== 0 && Math.sign(e) !== Math.sign(prev)) crossings++;
+      if (Math.abs(e) > 0.03) settled = t;
+      prev = e;
     }
-    run(s, 4);
-    expect(s.awake).toBe(false);
-  });
-  it('same result for 30, 60 and 144 fps frame steps (fixed sub-steps)', () => {
-    const at = (dt: number) => { const s = createSprings(); addImpulse(s, 0, 1, 0, 2); run(s, 0.5, dt); return s.tx[0]; };
-    expect(Math.abs(at(1 / 30) - at(1 / 144))).toBeLessThan(0.01);
-    expect(Math.abs(at(1 / 60) - at(1 / 144))).toBeLessThan(0.01);
-  });
-  it('sleeps immediately with no impulse and ignores zero direction', () => {
-    const s = createSprings();
-    stepSprings(s, 1);
-    addImpulse(s, 0, 0, 0, 5);
-    expect(s.awake).toBe(false);
+    expect(peak).toBeCloseTo(1, 3);
+    expect(tPeak).toBeGreaterThan(0.08); expect(tPeak).toBeLessThan(0.14);
+    expect(crossings).toBeLessThanOrEqual(2);
+    expect(-trough).toBeLessThan(0.1); // overshoot under 10% of the swing
+    expect(settled).toBeLessThan(0.65);
+    expect(rustleEnvelope(0.7)).toBe(0); expect(rustleEnvelope(-1)).toBe(0);
+    console.log(`RUSTLE peak at ${tPeak.toFixed(2)} s, overshoot ${(-trough * 100).toFixed(1)}%, below 3% after ${settled.toFixed(2)} s`);
   });
 });
 
-describe('bend', () => {
-  it('is exactly 0 at and below the pivot, grows with height squared, head moves most', () => {
-    expect(bendOffset(0, 0.4, 0.2, 0.5)).toEqual([0, 0, -0]);
-    expect(bendOffset(-1, 0.4, 0.2, 0.5)).toEqual([0, 0, -0]);
-    const a = bendOffset(0.5, 0.3, 0, 1 / 2), b = bendOffset(1, 0.3, 0, 1 / 2), c = bendOffset(2, 0.3, 0, 1 / 2);
-    expect(b[0] / a[0]).toBeCloseTo(4, 9);
-    expect(c[0]).toBeCloseTo(0.3 * 2, 9); // head (h = height) moves tx * height
-    expect(c[0]).toBeGreaterThan(b[0]);
-    expect(c[2]).toBeLessThan(0); // shortening keeps the length roughly
+describe('brush: only what the pointer passes moves', () => {
+  it('moves points under the touch, not points outside its radius', () => {
+    const f = touch();
+    expect(mag(brushOffset(f, 100, 100, 0, 5, 0.15))).toBeGreaterThan(0.02);
+    expect(brushOffset(f, 141, 100, 0, 5, 0.15)).toEqual([0, 0]);
+    expect(brushOffset(f, 100, 400, 0, 5, 0.15)).toEqual([0, 0]);
+    expect(mag(brushOffset(f, 130, 100, 0, 5, 0.15))).toBeLessThan(mag(brushOffset(f, 105, 100, 0, 5, 0.15)));
   });
-});
-
-describe('impulse rules', () => {
-  it('speed threshold 600 px/s, scaled by min(speed, 3000)/3000', () => {
-    expect(pointerImpulseScale(599)).toBe(0);
-    expect(pointerImpulseScale(600)).toBe(0);
-    expect(pointerImpulseScale(1500)).toBeCloseTo(0.5, 9);
-    expect(pointerImpulseScale(9000)).toBe(1);
-    expect(pointerImpulseScale(NaN)).toBe(0);
+  it('stems barely move; faster is stronger but capped, also when touches overlap', () => {
+    const f = touch();
+    expect(mag(brushOffset(f, 100, 100, 1, 5, 0.15))).toBeLessThan(mag(brushOffset(f, 100, 100, 0, 5, 0.15)) * 0.13);
+    expect(PART_SWAY[1]).toBeLessThan(0.15);
+    expect(brushStrength(200)).toBe(0);
+    expect(brushStrength(600)).toBeLessThan(brushStrength(1500));
+    expect(brushStrength(1e6)).toBe(1);
+    const many = new BrushField();
+    for (let i = 0; i < 40; i++) many.add(100, 100, 40, 3000, 0, 1, i * 0.2 - 8 + 8 * (i > 27 ? 1 : 0) * 0);
+    const full = new BrushField();
+    for (let i = 0; i < BRUSH.maxStamps; i++) full.add(100 + (i % 2) * 25, 100, 40, 3000, 0, 1, i * 0.001);
+    expect(mag(brushOffset(full, 110, 100, 0, 5, 0.12))).toBeLessThanOrEqual(BRUSH.maxDisplacement * PART_SWAY[0] + 1e-9);
+    expect(full.count).toBeLessThanOrEqual(BRUSH.maxStamps);
   });
-  it('hit within 1.1 head radii, neighbours within one head radius get 30%, others 0', () => {
-    const heads = [{ sx: 100, sy: 100, r: 40 }, { sx: 130, sy: 100, r: 40 }, { sx: 300, sy: 100, r: 40 }, null];
-    const c = impulseCoefficients(heads, 100 - 44, 100); // exactly 1.1 r from head 0
-    expect(c).toEqual([1, 0.3, 0, 0]);
-    expect(impulseCoefficients(heads, 55.5, 100)[0]).not.toBe(1);
-    expect(impulseCoefficients(heads, 500, 500)).toEqual([0, 0, 0, 0]);
+  it('sleeps: every touch expires after 0.7 s and costs nothing afterwards', () => {
+    const f = touch();
+    expect(f.update(0.5)).toBe(true);
+    expect(f.update(0.71)).toBe(false);
+    expect(f.count).toBe(0);
+    expect(brushOffset(f, 100, 100, 0, 1, 0.8)).toEqual([0, 0]);
   });
-  it('pointer tracker: speed from moves, 0 when stale or outside', () => {
+  it('slow movement or no movement adds no touch; pointer tracker measures speed', () => {
+    const f = new BrushField();
+    expect(f.add(1, 1, 20, 100, 0, brushStrength(100), 0)).toBe(false);
+    expect(f.add(1, 1, 20, 0, 0, 1, 0)).toBe(false);
     const t = new PointerTracker();
     t.move(0, 0, 0); t.move(20, 0, 16); t.move(40, 0, 32);
-    expect(t.velocity(40).speed).toBeGreaterThan(PHYS.speedThreshold);
+    expect(t.velocity(40).speed).toBeGreaterThan(BRUSH.speedMin);
     expect(t.velocity(500).speed).toBe(0);
-    t.leave();
-    expect(t.velocity(40).speed).toBe(0);
   });
 });
 
@@ -114,25 +101,3 @@ describe('auto-rotate pause', () => {
   });
 });
 
-describe('slow frames (software GL, 5 fps)', () => {
-  it('simulated time keeps up with real time and the spring still sleeps within about 2.5 s', () => {
-    const s = createSprings();
-    addImpulse(s, 0, 1, 0, PHYS.impulseV);
-    let t = 0;
-    while (s.awake && t < 6) { stepSprings(s, 0.2); t += 0.2; } // 200 ms frames: NOT slowed by the old 0.1 s clamp
-    expect(s.awake).toBe(false);
-    expect(t).toBeLessThan(2.5);
-    const fast = createSprings();
-    addImpulse(fast, 0, 1, 0, PHYS.impulseV);
-    let t2 = 0;
-    while (fast.awake && t2 < 6) { stepSprings(fast, 1 / 60); t2 += 1 / 60; }
-    console.log(`SLEEP TIME: 5 fps ${t.toFixed(1)} s vs 60 fps ${t2.toFixed(2)} s (real time)`);
-    expect(Math.abs(t - t2)).toBeLessThan(0.5);
-  });
-  it('a tilt of 0.00025 rad with a small velocity counts as asleep', () => {
-    const s = createSprings();
-    s.tx[0] = 0.00025; s.vx[0] = 0.002; s.awake = true;
-    stepSprings(s, 0.0001);
-    expect(s.awake).toBe(false);
-  });
-});

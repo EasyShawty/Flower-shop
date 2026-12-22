@@ -1,98 +1,106 @@
 /**
- * Mouse physics, pure (no three.js, no DOM). Every flower is a damped spring with a tilt (tx, ty) in MODEL space, so
- * auto-rotate and orbiting cannot break it. The bend is applied to points as a function of their height above the
- * flower's pivot (its lowest point): the displacement grows with height squared, so the head moves most.
- * `bendOffset` is mirrored 1:1 in the vertex shader (shaders.ts) and used on the CPU by ASCII mode.
+ * Pointer interaction, pure (no three.js, no DOM): brushing through the flowers like a hand through a bush. Each fast
+ * pointer movement leaves short-lived "touches" in screen space; only the points under a touch move, with a quick,
+ * well damped rustle. `brushOffset` is mirrored in the vertex shader and used on the CPU by ASCII mode.
+ * Also: per-flower pivots/heads, pointer velocity and the auto-rotate pause.
  */
+import { hash24, smooth01 } from './assembly';
 import { MAX_FLOWERS, flowerSlot } from './lod';
 
-export const PHYS = {
-  /** Natural frequency (rad/s) and damping ratio: peak ~0.55 s after a hit, settled (<2%) in ~1.1 s. */
-  omega: 8,
-  zeta: 0.45,
-  maxTilt: 0.5,
-  substep: 1 / 90,
-  /** Longest real time simulated in one call (about 22 sub-steps); a slower frame is caught up, not slowed down. */
-  maxDt: 0.25,
-  /** Sleep when every tilt is below sleepPos and every velocity below sleepVel (about omega x sleepPos). */
-  sleepPos: 5e-4,
-  sleepVel: 5e-3,
-  /** Velocity added by a full-speed hit, in tilt units per second (gives a ~0.25 rad swing). */
-  impulseV: 3.0,
-  speedThreshold: 600,
-  speedCap: 3000,
-  /** A pointer within this many head radii (screen space) of a head hits that flower. */
-  headReach: 1.1,
-  neighbourScale: 0.3,
+export const BRUSH = {
+  maxStamps: 12,
+  /** A stamp is gone after this long (s). */
+  life: 0.7,
+  /** Damped rustle: e^(-decay t) sin(omegaD t). One small overshoot (~7%), settled in ~0.6 s. */
+  decay: 6.5,
+  omegaD: 7.6,
+  /** Peak displacement in world units at full strength, and the cap when stamps overlap. */
+  amplitude: 0.06,
+  maxDisplacement: 0.08,
+  /** Radius of the touched area in world units (projected to px at the flower's distance). */
+  radiusWorld: 0.2,
+  speedMin: 250,
+  speedFull: 2000,
+  /** New stamp once the pointer is this many radii from the last one. */
+  spacing: 0.5,
 } as const;
 
-export interface SpringState {
-  tx: Float32Array;
-  ty: Float32Array;
-  vx: Float32Array;
-  vy: Float32Array;
-  awake: boolean;
+/** How much each PartId moves: petal, stem (barely), leaf, centre, sepal, other. Mirrored in the shader. */
+export const PART_SWAY = [1, 0.12, 1.1, 0.4, 0.5, 0.8] as const;
+
+const PEAK_T = Math.atan(BRUSH.omegaD / BRUSH.decay) / BRUSH.omegaD;
+export const RUSTLE_PEAK = Math.exp(-BRUSH.decay * PEAK_T) * Math.sin(BRUSH.omegaD * PEAK_T);
+
+/** Rustle over time since the touch, peak 1 at ~0.11 s; fades to exactly 0 at `life`. */
+export function rustleEnvelope(t: number): number {
+  if (!(t > 0) || t >= BRUSH.life) return 0;
+  const fade = 1 - smooth01((t - 0.55) / (BRUSH.life - 0.55));
+  return (Math.exp(-BRUSH.decay * t) * Math.sin(BRUSH.omegaD * t) * fade) / RUSTLE_PEAK;
 }
 
-export function createSprings(): SpringState {
-  return {
-    tx: new Float32Array(MAX_FLOWERS), ty: new Float32Array(MAX_FLOWERS),
-    vx: new Float32Array(MAX_FLOWERS), vy: new Float32Array(MAX_FLOWERS), awake: false,
-  };
+/** 0 below 250 px/s; 0.3 .. 1 up to 2000 px/s; capped at 1. */
+export function brushStrength(speedPxPerSec: number): number {
+  if (!(speedPxPerSec > BRUSH.speedMin)) return 0;
+  return 0.3 + 0.7 * Math.min(1, (speedPxPerSec - BRUSH.speedMin) / (BRUSH.speedFull - BRUSH.speedMin));
 }
 
-export function resetSprings(s: SpringState): void {
-  s.tx.fill(0); s.ty.fill(0); s.vx.fill(0); s.vy.fill(0);
-  s.awake = false;
-}
+/** The recent touches, laid out as the shader's uniform arrays. */
+export class BrushField {
+  /** [x px, y px, radius px, start time s] per stamp. */
+  readonly touch = new Float32Array(BRUSH.maxStamps * 4);
+  /** [dir x, dir y (screen, y UP), strength, 0] per stamp. */
+  readonly dir = new Float32Array(BRUSH.maxStamps * 4);
+  count = 0;
+  private next = 0;
+  private lastX = Infinity; private lastY = Infinity; private lastT = -Infinity;
 
-/** Add velocity along the unit direction (dx, dy). `amount` is in tilt units per second. */
-export function addImpulse(s: SpringState, flower: number, dx: number, dy: number, amount: number): void {
-  const f = flowerSlot(flower);
-  const l = Math.hypot(dx, dy);
-  if (!(l > 1e-9) || !Number.isFinite(amount)) return;
-  s.vx[f] += (dx / l) * amount;
-  s.vy[f] += (dy / l) * amount;
-  s.awake = true;
-}
-
-/** Advance by `dtSec` (capped at 0.25 s of real time) in fixed 1/90 s semi-implicit Euler sub-steps: stable for any frame spike. */
-export function stepSprings(s: SpringState, dtSec: number): void {
-  if (!s.awake) return;
-  let dt = Number.isFinite(dtSec) ? Math.min(Math.max(dtSec, 0), PHYS.maxDt) : 0;
-  const k = PHYS.omega * PHYS.omega, c = 2 * PHYS.zeta * PHYS.omega;
-  let moving = false;
-  while (dt > 1e-9) {
-    const h = Math.min(PHYS.substep, dt);
-    dt -= h;
-    for (let f = 0; f < MAX_FLOWERS; f++) {
-      let tx = s.tx[f], ty = s.ty[f], vx = s.vx[f], vy = s.vy[f];
-      vx += (-k * tx - c * vx) * h;
-      vy += (-k * ty - c * vy) * h;
-      tx += vx * h;
-      ty += vy * h;
-      const m = Math.hypot(tx, ty);
-      if (m > PHYS.maxTilt) {
-        const sc = PHYS.maxTilt / m;
-        tx *= sc; ty *= sc;
-        const out = (vx * tx + vy * ty) / PHYS.maxTilt; // outward speed
-        if (out > 0) { vx -= (tx / PHYS.maxTilt) * out; vy -= (ty / PHYS.maxTilt) * out; }
-      }
-      s.tx[f] = tx; s.ty[f] = ty; s.vx[f] = vx; s.vy[f] = vy;
-    }
+  /** `vx, vy` in screen px/s (y down). Returns true if a stamp was added. */
+  add(x: number, y: number, radiusPx: number, vx: number, vy: number, strength: number, nowSec: number): boolean {
+    const l = Math.hypot(vx, vy);
+    if (!(strength > 0 && radiusPx > 0 && l > 0)) return false;
+    if (Math.hypot(x - this.lastX, y - this.lastY) < BRUSH.spacing * radiusPx && nowSec - this.lastT < 0.15) return false;
+    const i = this.next * 4;
+    this.touch.set([x, y, radiusPx, nowSec], i);
+    this.dir.set([vx / l, -vy / l, Math.min(1, strength), 0], i);
+    this.next = (this.next + 1) % BRUSH.maxStamps;
+    this.count = Math.min(BRUSH.maxStamps, this.count + 1);
+    this.lastX = x; this.lastY = y; this.lastT = nowSec;
+    return true;
   }
-  for (let f = 0; f < MAX_FLOWERS; f++) {
-    if (!Number.isFinite(s.tx[f] + s.ty[f] + s.vx[f] + s.vy[f])) { s.tx[f] = s.ty[f] = s.vx[f] = s.vy[f] = 0; }
-    if (Math.abs(s.tx[f]) > PHYS.sleepPos || Math.abs(s.ty[f]) > PHYS.sleepPos || Math.abs(s.vx[f]) > PHYS.sleepVel || Math.abs(s.vy[f]) > PHYS.sleepVel) moving = true;
+
+  /** True while any touch is still moving something; clears itself once all have expired. */
+  update(nowSec: number): boolean {
+    if (this.count === 0) return false;
+    for (let s = 0; s < this.count; s++) if (nowSec - this.touch[s * 4 + 3] < BRUSH.life) return true;
+    this.clear();
+    return false;
   }
-  if (!moving) resetSprings(s); // everything below epsilon: snap to rest and sleep
+
+  clear(): void {
+    this.count = 0; this.next = 0; this.touch.fill(0); this.dir.fill(0);
+    this.lastX = this.lastY = Infinity; this.lastT = -Infinity;
+  }
 }
 
-/** Model-space displacement of a point `h` above the pivot. 0 at the pivot; grows with h^2; keeps the length roughly. */
-export function bendOffset(h: number, tx: number, ty: number, invHeight: number): [number, number, number] {
-  const hh = Math.max(h, 0);
-  const t = hh * hh * invHeight;
-  return [tx * t, ty * t, -0.5 * (tx * tx + ty * ty) * hh * hh * hh * invHeight * invHeight];
+/**
+ * View-space (x, y) displacement of a point that projects to (sx, sy) css px. Only points within a stamp's radius move;
+ * each group (petal, leaf) rustles with its own small delay and angle. Twin of brushOffset in shaders.ts.
+ */
+export function brushOffset(f: BrushField, sx: number, sy: number, part: number, group: number, nowSec: number): [number, number] {
+  let ox = 0, oy = 0;
+  const angle = (hash24(group, 21) - 0.5) * 1.2, lag = hash24(group, 22) * 0.06;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  for (let s = 0; s < f.count; s++) {
+    const i = s * 4, r = f.touch[i + 2];
+    const d = Math.hypot(sx - f.touch[i], sy - f.touch[i + 1]);
+    if (!(d < r)) continue;
+    const w = (1 - smooth01(d / r)) * rustleEnvelope(nowSec - f.touch[i + 3] - lag) * f.dir[i + 2] * BRUSH.amplitude;
+    ox += (ca * f.dir[i] - sa * f.dir[i + 1]) * w;
+    oy += (sa * f.dir[i] + ca * f.dir[i + 1]) * w;
+  }
+  const m = Math.hypot(ox, oy);
+  const k = (m > BRUSH.maxDisplacement ? BRUSH.maxDisplacement / m : 1) * (PART_SWAY[part] ?? PART_SWAY[5]);
+  return [ox * k, oy * k];
 }
 
 // ---------------------------------------------------------------------------
@@ -152,38 +160,6 @@ export function computeFlowerPhysics(
       headRadius: hasHead ? 1.2 * Math.sqrt(ss[s] / hn[s]) : 0.12 * height,
     });
   }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Pointer -> impulses
-// ---------------------------------------------------------------------------
-
-/** 0 below the 600 px/s threshold, then min(speed, 3000) / 3000. */
-export function pointerImpulseScale(speedPxPerSec: number): number {
-  if (!(speedPxPerSec > PHYS.speedThreshold)) return 0;
-  return Math.min(speedPxPerSec, PHYS.speedCap) / PHYS.speedCap;
-}
-
-export interface HeadOnScreen { sx: number; sy: number; r: number }
-
-/**
- * Impulse coefficient per flower: 1 when the pointer is within 1.1 x head radius of the head, 0.3 for a neighbour whose
- * head lies within one head radius of a hit head, else 0. Null entries (no flower) get 0.
- */
-export function impulseCoefficients(heads: ReadonlyArray<HeadOnScreen | null>, px: number, py: number): number[] {
-  const out = heads.map(() => 0);
-  const hit: number[] = [];
-  heads.forEach((h, i) => {
-    if (h && h.r > 0 && Math.hypot(px - h.sx, py - h.sy) <= PHYS.headReach * h.r) { out[i] = 1; hit.push(i); }
-  });
-  heads.forEach((h, i) => {
-    if (!h || out[i] === 1) return;
-    for (const j of hit) {
-      const o = heads[j]!;
-      if (Math.hypot(h.sx - o.sx, h.sy - o.sy) <= o.r) { out[i] = PHYS.neighbourScale; break; }
-    }
-  });
   return out;
 }
 

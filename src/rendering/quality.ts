@@ -107,22 +107,28 @@ export function nextQuality(state: QualityState, frameMs: number): QualityState 
 // Resolution drop while the view moves
 // ---------------------------------------------------------------------------
 
-export const RES = { dropMs: 60, holdMs: 250, rampMs: 30 } as const;
+export const RES = { holdMs: 250, holdFrames: 3, rampMs: 30 } as const;
 
 export interface ResState {
   scale: number;
   /** Time since the view last moved. */
   sinceMoveMs: number;
+  /** Consecutive still frames since the view last moved (slow frames must not expire the hold in one step). */
+  stillFrames?: number;
 }
 
-/** While moving: fall to `minScale` within ~60 ms. 250 ms after the last movement: ramp back to 1 within ~30 ms. */
+/**
+ * While moving: drop to `minScale` at once. Recover only when the view has been still for 250 ms AND at least 3 frames,
+ * so a drop stays visible even when a single frame takes longer than the hold time.
+ */
 export function nextResolutionScale(s: ResState, moving: boolean, dtMs: number, minScale: number): ResState {
   const lo = Math.min(1, Math.max(0.3, minScale));
-  const span = 1 - lo;
-  if (moving) return { scale: Math.max(lo, s.scale - (dtMs * span) / RES.dropMs), sinceMoveMs: 0 };
+  if (moving) return { scale: lo, sinceMoveMs: 0, stillFrames: 0 };
   const since = s.sinceMoveMs + dtMs;
-  if (since < RES.holdMs) return { scale: Math.max(lo, s.scale), sinceMoveMs: since };
-  return { scale: Math.min(1, Math.max(lo, s.scale) + (dtMs * Math.max(span, 0.05)) / RES.rampMs), sinceMoveMs: since };
+  const still = (s.stillFrames ?? 0) + 1;
+  if (since < RES.holdMs || still < RES.holdFrames) return { scale: Math.max(lo, s.scale), sinceMoveMs: since, stillFrames: still };
+  const span = Math.max(1 - lo, 0.05);
+  return { scale: Math.min(1, Math.max(lo, s.scale) + (dtMs * span) / RES.rampMs), sinceMoveMs: since, stillFrames: still };
 }
 
 /** Snap to steps of 0.05 so the canvas is not resized every frame; 1 is reached exactly. */

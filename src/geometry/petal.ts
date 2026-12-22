@@ -9,6 +9,7 @@
 import { createRng, type Rng } from '../utils/rng';
 import { GOLDEN, TAU, clamp, lerp, mixRgb, smoothstep, type RGB } from './math';
 import type { SurfaceCfg } from './surface';
+import { petalPalette } from './palette';
 
 export const petalOutline = (s: number): number =>
   Math.sqrt(Math.max(0, Math.sin(Math.PI * (0.12 + 0.88 * s)))) * (0.5 + 0.5 * smoothstep(0, 0.3, s));
@@ -76,31 +77,6 @@ export function sepalCfg(j: number, o: number, phi0: number): SurfaceCfg {
 
 // --------------------------------------------------------------------------- petal colour (albedo only)
 
-function rgbToHsl([r, g, b]: RGB): RGB {
-  const mx = Math.max(r, g, b);
-  const mn = Math.min(r, g, b);
-  const l = (mx + mn) / 2;
-  if (mx === mn) return [0, 0, l];
-  const d = mx - mn;
-  const sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
-  const h = (mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
-  return [h, sat, l];
-}
-
-function hslToRgb([h, s, l]: RGB): RGB {
-  if (s === 0) return [l, l, l];
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const f = (t: number): number => {
-    const x = ((t % 1) + 1) % 1;
-    if (x < 1 / 6) return p + (q - p) * 6 * x;
-    if (x < 1 / 2) return q;
-    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
-    return p;
-  };
-  return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
-}
-
 const bump = (x: number, w: number): number => Math.exp(-((x / w) ** 2));
 
 /**
@@ -111,11 +87,10 @@ const bump = (x: number, w: number): number => Math.exp(-((x / w) ** 2));
  *  - thin lighter margin at the rim; colorSecondary (if any) tints the rim
  */
 export function makePetalColour(base: RGB, sec: RGB | undefined, q: number, r: Rng): (s: number, u: number) => RGB {
-  const [h0, s0, l0] = rgbToHsl(base);
   const jitL = clamp(r.gauss() * 0.07, -0.15, 0.15);
   const jitS = clamp(r.gauss() * 0.05, -0.1, 0.1);
   const jitH = clamp(r.gauss() * 0.008, -0.02, 0.02);
-  const tone = (0.88 + 0.2 * q) * (1 + jitL);
+  const tone = (0.72 + 0.3 * q) * (1 + jitL); // inner petals deeper
 
   // The three draws below are kept exactly as before so petal POSITIONS never change; they only seed
   // wobble/branch start. All other vein randomness comes from a fork (independent of sampling).
@@ -152,12 +127,9 @@ export function makePetalColour(base: RGB, sec: RGB | undefined, q: number, r: R
     });
   }
 
+  const toneAt = petalPalette(base);
   return (s, u) => {
     const t = smoothstep(0, 1, Math.pow(s, 0.85));
-    const h = h0 + lerp(-0.012, 0.012, t) + jitH;
-    let sat = lerp(Math.min(1, s0 * 1.25), s0 * 0.78, t) + jitS;
-    let l = lerp(l0 * 0.52, l0 + (1 - l0) * 0.2, t) * tone;
-
     let v = 0;
     for (const vn of veins) {
       const out = 1 - smoothstep(vn.fade, Math.min(1, vn.fade + 0.25), s);
@@ -171,15 +143,10 @@ export function makePetalColour(base: RGB, sec: RGB | undefined, q: number, r: R
       v += vn.str * out * a;
     }
     v = Math.min(1, v);
-    l *= 1 - 0.075 * contrast * v * (0.6 + 0.4 * (1 - s)); // softer than v1.2 (was 0.14)
-    sat *= 1 + 0.05 * contrast * v;
-
-    const edge = smoothstep(0.93, 1, Math.max(s, Math.abs(u))); // thin lighter margin
-    l += 0.07 * edge;
-    sat *= 1 - 0.25 * edge;
-    l *= 1 + (r.next() - 0.5) * 0.04;
-
-    let c = hslToRgb([h, clamp(sat, 0, 1), clamp(l, 0.03, 0.97)]);
+    const vein = 1 - 0.1 * contrast * v * (0.6 + 0.4 * (1 - s)); // jitS keeps petals slightly apart
+    const edge = smoothstep(0.93, 1, Math.max(s, Math.abs(u))); // thin margin: lighter, never greyer
+    const noise = 1 + (r.next() - 0.5) * 0.04;
+    let c = toneAt(t, tone * noise, 1.6 * jitH + 0.1 * jitS, vein, 0.022 * edge);
     if (sec) c = mixRgb(c, sec, smoothstep(0.6, 1, s) * 0.85 + 0.15 * smoothstep(0.8, 1, Math.abs(u)) * s);
     return c;
   };

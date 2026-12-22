@@ -142,6 +142,7 @@ export interface CloudArrays {
   flowers?: Float32Array;
   parts?: Uint8Array;
   groups?: Float32Array;
+  delays?: Float32Array;
 }
 
 /**
@@ -160,6 +161,7 @@ export function subsampleCloud(src: CloudArrays, maxPoints: number): CloudArrays
   const flowers = src.flowers ? new Float32Array(blocks) : undefined;
   const parts = src.parts ? new Uint8Array(blocks) : undefined;
   const groups = src.groups ? new Float32Array(blocks) : undefined;
+  const delays = src.delays ? new Float32Array(blocks) : undefined;
   for (let b = 0; b < blocks; b++) {
     const start = b * stride;
     const size = Math.min(stride, n - start);
@@ -167,11 +169,12 @@ export function subsampleCloud(src: CloudArrays, maxPoints: number): CloudArrays
     if (flowers) flowers[b] = src.flowers![i];
     if (parts) parts[b] = src.parts![i];
     if (groups) groups[b] = src.groups![i];
+    if (delays) delays[b] = src.delays![i];
     for (let a = 0; a < 3; a++) {
       positions[b * 3 + a] = src.positions[i * 3 + a];
       normals[b * 3 + a] = src.normals[i * 3 + a];
       colors[b * 3 + a] = src.colors[i * 3 + a];
     }
   }
-  return { count: blocks, positions, normals, colors, flowers, parts, groups, stride };
+  return { count: blocks, positions, normals, colors, flowers, parts, groups, delays, stride };
 }

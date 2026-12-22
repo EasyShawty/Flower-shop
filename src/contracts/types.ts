@@ -266,7 +266,7 @@ export const DEFAULT_RENDER_STYLE: Readonly<RenderStyle> = {
   quality: 'auto',
   physics: true,
   assembly: true,
-  assemblyMs: 900,
+  assemblyMs: 3000,
 };
 
 export interface RenderStats {

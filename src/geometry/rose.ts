@@ -25,6 +25,7 @@ import {
 import { buildLeaf } from './leaf';
 import { makePetalColour } from './petal';
 import { planFit, type Plan } from './plan';
+import { greenTone, organHue, stemPalette } from './palette';
 import { createSurface, orientFlip, sampleSurface } from './surface';
 import { makeStem, sampleThorns, sampleTube } from './stem';
 
@@ -67,12 +68,18 @@ function buildSepals(p: FlowerParams, plan: Plan, rng: Rng): PointCloud {
     const phases = [r.range(0, TAU), r.range(0, TAU), r.range(0, TAU)];
     const surf = createSurface(g.cfg, phases);
     w.group = j;
+    const foot = greenTone(leaf, organHue(j), 1.02, 0.62);
+    const tip = greenTone(leaf, organHue(j) - 0.11, 1.02, 1.14);
+    const rib = greenTone(leaf, -0.12, 1, 1.5);
     sampleSurface(w, surf.P, {
       ns: g.ns,
       nu: g.nu,
       rng: r,
       flip: orientFlip(surf.P, (pt) => sub(pt, AXIS_BELOW)),
-      colour: (s) => scaleRgb(mixRgb(leaf, [0.75, 0.95, 0.6], 0.2 * s), 0.7 + 0.35 * s),
+      colour: (s, u) => {
+        const c = mixRgb(foot, tip, s); // warm young tips
+        return mixRgb(c, rib, 0.55 * Math.exp(-((u / 0.09) ** 2)));
+      },
       thickness: (s) => lerp(0.014, 0.007, s),
     });
   });
@@ -133,6 +140,7 @@ export function generateRose(p: FlowerParams, plan: Plan = planFit(p)): PointClo
   sw.part = PartId.Stem;
   sw.group = 0;
   const srng = rng.fork('stem');
+  const stemShade = stemPalette(leafCol);
   const tr = rng.fork('thorns');
   let nThorn = tr.int(3, 6);
   const maxPts = Math.floor(cap * 0.3);
@@ -149,8 +157,7 @@ export function generateRose(p: FlowerParams, plan: Plan = planFit(p)): PointClo
     plan.stem.nt - ringsOff,
     plan.stem.nth,
     srng,
-    // lighter and a little fresher toward the head
-    (t) => mixRgb(scaleRgb(leafCol, 0.6 + 0.42 * t + (srng.next() - 0.5) * 0.05), [0.8, 0.95, 0.55], 0.12 * t),
+    (t, a) => stemShade(t, a, (srng.next() - 0.5) * 0.06),
   );
   if (nThorn >= 1) {
     const spare = ringsOff * plan.stem.nth - thornPts;

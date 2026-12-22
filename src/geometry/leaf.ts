@@ -15,6 +15,7 @@ import {
   type RGB,
   type Vec3,
 } from './math';
+import { greenTone, leafPalette } from './palette';
 import { orientFlip, sampleSurface, type SurfaceFn } from './surface';
 import { sampleTube, type StemCurve } from './stem';
 
@@ -111,7 +112,7 @@ export function buildLeaf(
     plan.rachis.nt,
     plan.rachis.nth,
     rng,
-    (t) => scaleRgb(leafBase, 0.85 + 0.2 * t),
+    (t) => greenTone(leafBase, -0.1, 1.1, 0.8 + 0.3 * t),
   );
 
   const taus = spec.leaflets === 5 ? [0.42, 0.72] : [0.62];
@@ -143,22 +144,23 @@ export function buildLeaf(
     const lj = clamp(rng.gauss() * 0.04, -0.08, 0.08);
     w.part = 2;
     w.group = group++;
+    const young = clamp((spec.t - 0.25) / 0.55, 0, 1);
+    const shade = leafPalette(scaleRgb(leafBase, 1 + lj), w.group, young);
     sampleSurface(w, P, {
       ...plan.leaflet,
       rng,
       flip,
       colour: (s, u) => {
-        const base = scaleRgb(leafBase, (0.74 + 0.32 * s) * (1 + lj));
-        // Darker albedo lines: midrib + lateral veins running toward the tip.
-        const mid = Math.exp(-((u / 0.06) ** 2));
+        const mid = Math.exp(-((u / 0.055) ** 2));
         let lat = 0;
         for (let j = 0; j < 6; j++) {
           const sj = 0.1 + 0.13 * j;
           if (s <= sj) continue;
           const d = Math.abs(Math.abs(u) - (s - sj) * 1.1);
-          lat = Math.max(lat, Math.exp(-((d / 0.04) ** 2)) * (1 - 0.6 * (s - sj)));
+          lat = Math.max(lat, Math.exp(-((d / 0.045) ** 2)) * (1 - 0.6 * (s - sj)));
         }
-        return scaleRgb(base, 1 - 0.3 * mid - 0.17 * lat);
+        const flank = Math.exp(-(((Math.abs(u) - 0.14) / 0.06) ** 2));
+        return shade(s, mid, lat, flank);
       },
     });
   };

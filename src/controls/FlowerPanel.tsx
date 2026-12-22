@@ -1,43 +1,44 @@
-/** Flower settings: type, seed, shape sliders and colours. All ranges come from PARAM_RANGES. */
+/** Flower settings, split so the panel can show type and colour first and fold the rest away. */
 import { PARAM_RANGES, type FlowerKind, type FlowerParams } from '../contracts/types';
 import { FLOWER_KIND_OPTIONS } from './constants';
-import { PresetSwatches } from './PresetSwatches';
-import type { ColourPreset } from './presets';
-import { CheckField, ColorField, RadioGroup, Section, SeedField, SliderField } from './fields';
+import { CheckField, ColorField, RadioGroup, SeedField, SliderField } from './fields';
 
-export function FlowerPanel(props: {
+type Edit = (fn: (f: FlowerParams) => FlowerParams) => void;
+const patcher = (edit: Edit) => (patch: Partial<FlowerParams>) => edit((prev) => ({ ...prev, ...patch }));
+
+export function FlowerTypeControl(props: {
   flower: FlowerParams;
-  /** Seed shown in the seed field (the bouquet seed in bouquet mode). */
-  seed: number;
-  edit: (fn: (f: FlowerParams) => FlowerParams) => void;
-  onSeed: (seed: number) => void;
-  onRandomiseSeed: () => void;
-  onPreset: (preset: ColourPreset) => void;
-  /** Switching the flower type loads that type's own defaults (colours, proportions) but keeps seed and density. */
   onKind: (kind: FlowerKind) => void;
   /** False when the engine does not support lilies yet: the Lily option is disabled. */
   lilyEnabled?: boolean;
-  /** Only passed in bouquet mode. */
-  mixed?: { pressed: boolean; onToggle: () => void };
 }) {
-  const { flower: f, edit } = props;
-  const set = (patch: Partial<FlowerParams>) => edit((prev) => ({ ...prev, ...patch }));
-  const hasSecondary = f.colorSecondary !== undefined;
-
   return (
-    <Section title="Flower">
-      <RadioGroup<FlowerKind>
-        legend="Flower type"
-        value={f.kind}
-        options={FLOWER_KIND_OPTIONS.map((o) =>
-          o.value === 'lily' && props.lilyEnabled === false && f.kind !== 'lily'
-            ? { ...o, disabled: true, title: 'Lily is not available in this engine yet.' }
-            : o,
-        )}
-        onChange={(kind) => props.onKind(kind)}
-      />
-      <SeedField value={props.seed} onChange={props.onSeed} onRandomise={props.onRandomiseSeed} />
+    <RadioGroup<FlowerKind>
+      legend="Flower type"
+      value={props.flower.kind}
+      options={FLOWER_KIND_OPTIONS.map((o) =>
+        o.value === 'lily' && props.lilyEnabled === false && props.flower.kind !== 'lily'
+          ? { ...o, disabled: true, title: 'Lily is not available in this engine yet.' }
+          : o,
+      )}
+      onChange={props.onKind}
+    />
+  );
+}
 
+export function FlowerShapeControls(props: {
+  flower: FlowerParams;
+  /** Seed shown in the seed field (the bouquet seed in bouquet mode). */
+  seed: number;
+  edit: Edit;
+  onSeed: (seed: number) => void;
+  onRandomiseSeed: () => void;
+}) {
+  const f = props.flower;
+  const set = patcher(props.edit);
+  return (
+    <>
+      <SeedField value={props.seed} onChange={props.onSeed} onRandomise={props.onRandomiseSeed} />
       <SliderField
         label="Petal count"
         value={f.petalCount}
@@ -89,7 +90,16 @@ export function FlowerPanel(props: {
         onChange={(pointDensity) => set({ pointDensity })}
       />
 
-      <PresetSwatches flower={f} onPick={props.onPreset} mixed={props.mixed} />
+    </>
+  );
+}
+
+export function FlowerColourControls(props: { flower: FlowerParams; edit: Edit }) {
+  const { flower: f, edit } = props;
+  const set = patcher(edit);
+  const hasSecondary = f.colorSecondary !== undefined;
+  return (
+    <>
       <ColorField label="Petal colour" value={f.colorPrimary} onChange={(colorPrimary) => set({ colorPrimary })} />
       <CheckField
         label="Use secondary colour"
@@ -111,6 +121,6 @@ export function FlowerPanel(props: {
       )}
       <ColorField label="Leaf colour" value={f.colorLeaf} onChange={(colorLeaf) => set({ colorLeaf })} />
       <ColorField label="Centre colour" value={f.colorCentre} onChange={(colorCentre) => set({ colorCentre })} />
-    </Section>
+    </>
   );
 }

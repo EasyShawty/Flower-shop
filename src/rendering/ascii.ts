@@ -14,7 +14,8 @@
 export const SHADE = { ambient: 0.45, diffuse: 0.75, rim: 0.2, rimPower: 3 } as const;
 export const CELL_ASPECT = 0.6;
 
-import { assemblyOffsetInto, type AssemblyParams } from './assembly';
+import { ASM, assemblyFade, assemblyOffsetInto, type AssemblyParams } from './assembly';
+import { brushOffset, type BrushField } from './physics';
 
 export type Rgb = readonly [number, number, number];
 
@@ -132,14 +133,14 @@ export interface RasterInput {
   /** Optional per-point flower slot and PartId (for tinting, thin-part rules and bending). */
   flowers?: ArrayLike<number>;
   parts?: ArrayLike<number>;
-  /** Optional mouse-physics bend, same maths as physics.bendOffset: pivots = 25 x [x, y, z, 1/height], tilt = 25 x [tx, ty]. */
-  bend?: { pivots: ArrayLike<number>; tilt: ArrayLike<number> };
+  /** Optional brush touches (same maths as physics.brushOffset); `now` in seconds. */
+  brush?: { field: BrushField; now: number };
   /** Optional per-point groupId, with groups marked 1 in `hiddenGroups` skipped (plucked petals) and `hiGroup` brightened. */
   groups?: ArrayLike<number>;
   hiddenGroups?: Uint8Array;
   hiGroup?: number;
-  /** Assembly fly-in (same maths as the shader): `all` = every point, else only groups flagged in `groupFlags`. */
-  assembly?: { progress: number; params: AssemblyParams; all: boolean; groupFlags?: Uint8Array };
+  /** Assembly drift-in (same maths as the shader): `all` = every point (with per-point `delays`), else only flagged groups. */
+  assembly?: { progress: number; params: AssemblyParams; all: boolean; delays?: ArrayLike<number>; groupFlags?: Uint8Array };
 }
 
 /** Extra points drawn together with the main ones (plucked petals, in model space, never assembled or hidden). */
@@ -169,8 +170,6 @@ export interface CellGrid {
   flower: Uint8Array;
   /** 1 = this cell is the far side of a depth jump (filled by flagDepthEdges). */
   edge: Uint8Array;
-  /** 1 = the nearest point of this cell is still flying in (assembly): the cell shows scrambled glyphs. */
-  flying: Uint8Array;
 }
 
 export class AsciiRasterizer {
@@ -184,7 +183,7 @@ export class AsciiRasterizer {
     cols: 0, rows: 0,
     depth: new Float32Array(0), weight: new Float32Array(0),
     sumV: new Float32Array(0), sumR: new Float32Array(0), sumG: new Float32Array(0), sumB: new Float32Array(0),
-    part: new Uint8Array(0), flower: new Uint8Array(0), edge: new Uint8Array(0), flying: new Uint8Array(0),
+    part: new Uint8Array(0), flower: new Uint8Array(0), edge: new Uint8Array(0),
   };
 
   /** Returns a grid that is reused (overwritten) by the next call. */
@@ -215,7 +214,6 @@ export class AsciiRasterizer {
       g.part = new Uint8Array(cells);
       g.flower = new Uint8Array(cells);
       g.edge = new Uint8Array(cells);
-      g.flying = new Uint8Array(cells);
     }
     g.cols = cols;
     g.rows = rows;
@@ -228,18 +226,15 @@ export class AsciiRasterizer {
     g.part.fill(255);
     g.flower.fill(0);
     g.edge.fill(0);
-    g.flying.fill(0);
 
     const m = inp.modelView, P = inp.projection;
     const [lx, ly, lz] = inp.keyDirView;
     const { width, height, cellW, cellH, lighting } = inp;
     const cellIdx = this.cellIdx, depthP = this.depthP;
-    const bend = inp.bend;
+    const brush = inp.brush && inp.brush.field.count > 0 ? inp.brush : null;
     const asm = inp.assembly && inp.assembly.progress < 1 ? inp.assembly : null;
     const hiGroup = inp.hiGroup ?? -1, hidden = inp.hiddenGroups, groupsIn = inp.groups;
     const tmp = this.asmTmp;
-    let bendActive = false;
-    if (bend) for (let i = 0; i < bend.tilt.length; i++) if (bend.tilt[i] !== 0) { bendActive = true; break; }
 
     // Pass 1: project, light, find the nearest depth per cell.
     const sources: Array<RasterInput | RasterExtra> = extra ? [inp, extra] : [inp];
@@ -256,34 +251,31 @@ export class AsciiRasterizer {
       const grp = isMain && groupsIn ? (groupsIn[li] as number) : -1;
       if (isMain && hidden && grp >= 0 && hidden[grp]) continue; // plucked: drawn through `extra` instead
       let px = pos[k], py = pos[k + 1], pz = pos[k + 2];
-      let flying = 0;
-      if (bendActive && flowersIn) {
-        const slot = (flowersIn[li] as number) | 0;
-        const tx = bend!.tilt[slot * 2], ty = bend!.tilt[slot * 2 + 1];
-        if (tx !== 0 || ty !== 0) {
-          const h = pz - bend!.pivots[slot * 4 + 2];
-          if (h > 0) {
-            const inv = bend!.pivots[slot * 4 + 3], t = h * h * inv;
-            px += tx * t; py += ty * t; pz -= 0.5 * (tx * tx + ty * ty) * h * h * h * inv * inv;
-          }
-        }
-      }
+      let fade = 1;
       if (asm && isMain && (asm.all || (asm.groupFlags && grp >= 0 && asm.groupFlags[grp]))) {
-        assemblyOffsetInto(tmp, li, pz, asm.progress, asm.params);
+        const delay = asm.all && asm.delays ? (asm.delays[li] as number) : 0;
+        assemblyOffsetInto(tmp, li, delay, asm.all ? asm.progress : asm.progress * ASM.flight, asm.params);
         px += tmp[0]; py += tmp[1]; pz += tmp[2];
-        flying = tmp[3] < 1 ? 1 : 0;
+        fade = assemblyFade(tmp[3]);
+        if (fade <= 0) continue; // not arrived yet: invisible
       }
-      const vx = m[0] * px + m[4] * py + m[8] * pz + m[12];
-      const vy = m[1] * px + m[5] * py + m[9] * pz + m[13];
+      let vx = m[0] * px + m[4] * py + m[8] * pz + m[12];
+      let vy = m[1] * px + m[5] * py + m[9] * pz + m[13];
       const vz = m[2] * px + m[6] * py + m[10] * pz + m[14];
       const d = -vz;
       if (!(d > 1e-6)) continue; // behind the camera (also catches NaN)
       const cw = P[3] * vx + P[7] * vy + P[11] * vz + P[15];
       if (!(cw > 1e-6)) continue;
-      const cx = P[0] * vx + P[4] * vy + P[8] * vz + P[12];
-      const cy = P[1] * vx + P[5] * vy + P[9] * vz + P[13];
-      const sx = (cx / cw * 0.5 + 0.5) * width;
-      const sy = (1 - (cy / cw * 0.5 + 0.5)) * height;
+      let sx = ((P[0] * vx + P[4] * vy + P[8] * vz + P[12]) / cw * 0.5 + 0.5) * width;
+      let sy = (1 - ((P[1] * vx + P[5] * vy + P[9] * vz + P[13]) / cw * 0.5 + 0.5)) * height;
+      if (brush) {
+        const [ox, oy] = brushOffset(brush.field, sx, sy, partsIn ? (partsIn[li] as number) : 0, grp < 0 ? 0 : grp, brush.now);
+        if (ox !== 0 || oy !== 0) {
+          vx += ox; vy += oy;
+          sx = ((P[0] * vx + P[4] * vy + P[8] * vz + P[12]) / cw * 0.5 + 0.5) * width;
+          sy = (1 - ((P[1] * vx + P[5] * vy + P[9] * vz + P[13]) / cw * 0.5 + 0.5)) * height;
+        }
+      }
       if (!(sx >= 0 && sx < width && sy >= 0 && sy < height)) continue;
       const c = Math.min(cols - 1, Math.floor(sx / cellW));
       const r = Math.min(rows - 1, Math.floor(sy / cellH));
@@ -299,7 +291,7 @@ export class AsciiRasterizer {
       const ndotl = wx * lx + wy * ly + wz * lz;
       const f = litFactor(ndotl, ndotv, lighting);
 
-      const hi = grp >= 0 && grp === hiGroup ? 1.35 : 1;
+      const hi = (grp >= 0 && grp === hiGroup ? 1.35 : 1) * fade;
       const lr = Math.min(1, col[k] * f * hi), lg = Math.min(1, col[k + 1] * f * hi), lb = Math.min(1, col[k + 2] * f * hi);
       cellIdx[i] = idx;
       depthP[i] = d;
@@ -311,7 +303,6 @@ export class AsciiRasterizer {
         g.depth[idx] = d;
         g.part[idx] = partsIn ? (partsIn[li] as number) : 255;
         g.flower[idx] = flowersIn ? (flowersIn[li] as number) : 0;
-        g.flying[idx] = flying;
       }
     }
     base += src.count;
@@ -408,6 +399,56 @@ export function fillThinGaps(grid: CellGrid): number {
   return fills.length / 3;
 }
 
+export const LEAF_GLYPHS = [':', 'v', 'v', 'V', 'W'] as const;
+export const isHeadPart = (part: number): boolean => part === 0 || part === 3 || part === 4;
+
+/** A stem cell is drawn as the line it belongs to: | - / or \, from its stem neighbours. */
+export function stemGlyph(grid: CellGrid, col: number, row: number): string {
+  const at = (dc: number, dr: number): number => {
+    const c = col + dc, r = row + dr;
+    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return 0;
+    const i = r * grid.cols + c;
+    return grid.weight[i] > 0 && grid.part[i] === PART_STEM ? 1 : 0;
+  };
+  const vertical = at(0, -1) + at(0, 1), horizontal = at(-1, 0) + at(1, 0);
+  const rising = at(1, -1) + at(-1, 1), falling = at(-1, -1) + at(1, 1);
+  const best = Math.max(vertical, horizontal, rising, falling);
+  if (best === 0 || best === vertical) return '|';
+  if (best === rising) return '/';
+  if (best === falling) return '\\';
+  return '-';
+}
+
+function touchesHead(grid: CellGrid, col: number, row: number): boolean {
+  for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const c = col + dc, r = row + dr;
+    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) continue;
+    const i = r * grid.cols + c;
+    if (grid.weight[i] > 0 && isHeadPart(grid.part[i])) return true;
+  }
+  return false;
+}
+
+/**
+ * Marks the cells to leave empty so neighbouring heads read as separate shapes: a head cell that touches (4-neighbour)
+ * a head cell of ANOTHER flower which is nearer gives up its place (ties: the higher flower slot gives way).
+ */
+export function headGaps(grid: CellGrid): Uint8Array {
+  const { cols, rows, weight, part, flower, depth } = grid;
+  const out = new Uint8Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (!(weight[i] > 0) || !isHeadPart(part[i])) continue;
+      for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, r > 0 ? i - cols : -1, r < rows - 1 ? i + cols : -1]) {
+        if (j < 0 || !(weight[j] > 0) || !isHeadPart(part[j]) || flower[j] === flower[i]) continue;
+        if (depth[j] < depth[i] || (depth[j] === depth[i] && flower[j] < flower[i])) { out[i] = 1; break; }
+      }
+    }
+  }
+  return out;
+}
+
 export const EDGE_DIM = 0.65;
 export const EDGE_STEPS = 2;
 export const TINT = 0.08;
@@ -439,8 +480,10 @@ export interface ResolveOptions {
   edges?: boolean;
   /** Thin parts (stem/leaf, from grid.part) skip depth thinning and always show a non-blank glyph. */
   protectThin?: boolean;
-  /** Assembly: cells whose nearest point is still flying show a random ramp glyph chosen from this time bucket. */
-  scrambleBucket?: number;
+  /** Draw heads, leaves and stems with different characters: stems as lines, leaves from their own ramp. */
+  shapes?: boolean;
+  /** Cells to leave empty (from headGaps). */
+  gaps?: Uint8Array;
 }
 
 export type CellVisitor = (col: number, row: number, glyph: string, r: number, g: number, b: number) => void;
@@ -474,8 +517,12 @@ export function resolveCells(grid: CellGrid, o: ResolveOptions, visit: CellVisit
       if (isEdge) gi = Math.max(0, gi - EDGE_STEPS);
       if (thin && o.glyphs.length > 1) gi = Math.max(gi, 1);
       let glyph = o.glyphs.length === 0 ? ' ' : o.glyphs[gi];
-      if (o.scrambleBucket !== undefined && grid.flying[idx] === 1 && o.glyphs.length > 1 && glyph.trim() !== '') {
-        glyph = o.glyphs[1 + Math.floor(hash01(col + row * 131, o.scrambleBucket) * (o.glyphs.length - 1))];
+      const part = grid.part[idx];
+      if (o.shapes) {
+        if (o.gaps && o.gaps[idx] === 1) continue; // a clear line between neighbouring heads
+        if (part === PART_STEM) glyph = stemGlyph(grid, col, row);
+        else if (part === PART_LEAF) glyph = LEAF_GLYPHS[glyphIndex(b, LEAF_GLYPHS.length)];
+        if (isThinPart(part) && touchesHead(grid, col, row)) colourMul *= 0.55;
       }
       if (glyph.trim() === '') continue;
       let r: number, g: number, bl: number;

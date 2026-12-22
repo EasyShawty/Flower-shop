@@ -91,7 +91,11 @@ export function StudioApp(props: { deps: StudioDeps }) {
   }, [uiHidden, helpOpen, popupShown, drawerOpen, dismissPopup]);
 
   return (
-    <div className={`studio-root${uiHidden ? ' is-ui-hidden' : ''}`}>
+    <div
+      className={`studio-root${uiHidden ? ' is-ui-hidden' : ''}${collapsed ? ' is-panel-collapsed' : ''}${
+        drawerOpen ? ' is-drawer-open' : ''
+      }`}
+    >
       <style>{STUDIO_CSS}</style>
 
       <main className="studio-viewer">

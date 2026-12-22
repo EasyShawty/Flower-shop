@@ -1,9 +1,9 @@
 /**
- * Controls panel (ART 4): header (reset, collapse), prompt, examples, subject switch, randomize,
- * bouquet, flower (with colour presets), estimate, render and export.
+ * Controls panel (ART 4). Shown first: examples, flower type, colour, render mode.
+ * Everything else is in collapsed sections; reset (with undo) sits at the bottom.
  * Everything goes through the StudioController (setRequest / updateStyle / resetCamera / reportError).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type {
   BouquetParams,
   FlowerParams,
@@ -11,18 +11,24 @@ import type {
   GeometryEngine,
   PromptInterpreter,
 } from '../contracts/types';
+import { LIMITS } from '../contracts/types';
 import { REQUEST_TYPE_OPTIONS, SEED_MAX, UNDO_TOAST_MS } from '../controls/constants';
 import { BouquetPanel } from '../controls/BouquetPanel';
 import { ExamplesGallery } from '../controls/ExamplesGallery';
 import { ExportPanel } from '../controls/ExportPanel';
-import { FlowerPanel } from '../controls/FlowerPanel';
+import {
+  FlowerColourControls,
+  FlowerShapeControls,
+  FlowerTypeControl,
+} from '../controls/FlowerPanel';
+import { PresetSwatches } from '../controls/PresetSwatches';
 import { lilySupported } from '../controls/lily';
 import { PointEstimate } from '../controls/PointEstimate';
 import { PromptBar } from '../controls/PromptBar';
-import { RenderPanel } from '../controls/RenderPanel';
-import { ShareLink } from '../controls/ShareLink';
+import { RenderModeControl, RenderPanel } from '../controls/RenderPanel';
+import { ShareLink } from '../controls/SharePanel';
 import { UploadCard } from '../controls/UploadCard';
-import { ButtonField, RadioGroup } from '../controls/fields';
+import { ButtonField, Fold, RadioGroup, Section } from '../controls/fields';
 import { applyPreset, isMixed, setMixed, type ColourPreset } from '../controls/presets';
 import { createRng, randomizeRequest } from '../controls/randomize';
 import { makeResetPlan, type StudioSnapshot } from '../controls/reset';
@@ -116,92 +122,129 @@ export function ControlsPanel(props: {
 
   const applyRequest = (r: GenerationRequest) => setRequest(r);
 
+  const overBudget = studio.estimatedPoints > LIMITS.defaultTargetPoints;
+
   return (
-    <div className="ctl-root">
+    // --petal tints the panel's accents with the current flower colour.
+    <div className="ctl-root" style={{ '--petal': flower.colorPrimary } as CSSProperties}>
       <div className="ctl-header">
-        <h2>Controls</h2>
-        <div className="ctl-header-actions">
-          <button ref={resetRef} type="button" className="ctl-btn ctl-hide-collapsed" onClick={reset}>
-            Reset to defaults
+        <h2>Flower studio</h2>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="ctl-btn ctl-iconbtn ctl-collapse"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand controls' : 'Collapse controls'}
+            title={collapsed ? 'Expand controls' : 'Collapse controls'}
+            onClick={onToggleCollapse}
+          >
+            <span aria-hidden="true">{collapsed ? '‹' : '›'}</span>
           </button>
-          {onToggleCollapse && (
-            <button
-              type="button"
-              className="ctl-btn ctl-iconbtn ctl-collapse"
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? 'Expand controls' : 'Collapse controls'}
-              title={collapsed ? 'Expand controls' : 'Collapse controls'}
-              onClick={onToggleCollapse}
-            >
-              <span aria-hidden="true">{collapsed ? '‹' : '›'}</span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
-      {undo && (
-        <div className="studio-toast" role="status">
-          <span>Settings reset to defaults.</span>
-          <button type="button" className="ctl-btn" onClick={doUndo}>
-            Undo
-          </button>
-        </div>
-      )}
-
       <div className="ctl-body">
-        <PromptBar
-          interpreter={interpreter}
-          estimatePointCount={(r: GenerationRequest) => geometry.estimatePointCount(r)}
-          onApply={applyRequest}
-          onApplyStyle={studio.updateStyle}
-        />
         <ExamplesGallery geometry={geometry} onApply={applyRequest} onApplyStyle={studio.updateStyle} />
+        <ButtonField label="Randomize" onClick={randomize} />
 
-        <div style={{ marginTop: 16 }}>
+        <Section title="Flower">
+          <FlowerTypeControl
+            flower={flower}
+            lilyEnabled={lilyEnabled}
+            onKind={(kind) =>
+              editFlower((f) =>
+                f.kind === kind ? f : { ...geometry.defaultFlowerParams(kind), seed: f.seed, pointDensity: f.pointDensity },
+              )
+            }
+          />
           <RadioGroup<RequestType>
-            legend="Generate"
+            legend="Arrangement"
             value={request.type}
             options={REQUEST_TYPE_OPTIONS}
             onChange={switchType}
           />
-          <ButtonField label="Randomize" onClick={randomize} />
+        </Section>
+
+        <Section title="Colour">
+          <PresetSwatches
+            flower={flower}
+            onPick={(p: ColourPreset) => editFlower((f) => applyPreset(f, p))}
+            mixed={
+              request.type === 'bouquet'
+                ? {
+                    pressed: isMixed(request.bouquet),
+                    onToggle: () => editBouquet(setMixed(request.bouquet, !isMixed(request.bouquet))),
+                  }
+                : undefined
+            }
+          />
+        </Section>
+
+        <Section title="Render">
+          <RenderModeControl style={studio.style} updateStyle={studio.updateStyle} />
+        </Section>
+
+        {overBudget && <PointEstimate count={studio.estimatedPoints} />}
+
+        <div className="ctl-folds">
+          <Fold title="Describe it in words">
+            <PromptBar
+              interpreter={interpreter}
+              estimatePointCount={(r: GenerationRequest) => geometry.estimatePointCount(r)}
+              onApply={applyRequest}
+              onApplyStyle={studio.updateStyle}
+            />
+          </Fold>
+          <Fold title="Shape">
+            <FlowerShapeControls
+              flower={flower}
+              seed={seed}
+              edit={editFlower}
+              onSeed={setSeed}
+              onRandomiseSeed={() => setSeed(Math.floor(Math.random() * (SEED_MAX + 1)))}
+            />
+            <PointEstimate count={studio.estimatedPoints} />
+          </Fold>
+          {request.type === 'bouquet' && (
+            <Fold title="Bouquet">
+              <BouquetPanel bouquet={request.bouquet} onChange={editBouquet} />
+            </Fold>
+          )}
+          <Fold title="Custom colours">
+            <FlowerColourControls flower={flower} edit={editFlower} />
+          </Fold>
+          <Fold title="Look and motion">
+            <RenderPanel
+              style={studio.style}
+              updateStyle={studio.updateStyle}
+              resetCamera={studio.resetCamera}
+              stats={studio.stats}
+              renderer={studio.renderer}
+              reportError={studio.reportError}
+            />
+          </Fold>
+          <Fold title="Save and share">
+            <ExportPanel renderer={studio.renderer} reportError={studio.reportError} />
+            <ShareLink request={studio.request} style={studio.style} />
+          </Fold>
+          <Fold title="Photo to flower (coming soon)">
+            <UploadCard />
+          </Fold>
         </div>
 
-        {request.type === 'bouquet' && <BouquetPanel bouquet={request.bouquet} onChange={editBouquet} />}
-        <FlowerPanel
-          flower={flower}
-          seed={seed}
-          edit={editFlower}
-          lilyEnabled={lilyEnabled}
-          onKind={(kind) =>
-            editFlower((f) =>
-              f.kind === kind ? f : { ...geometry.defaultFlowerParams(kind), seed: f.seed, pointDensity: f.pointDensity },
-            )
-          }
-          onSeed={setSeed}
-          onRandomiseSeed={() => setSeed(Math.floor(Math.random() * (SEED_MAX + 1)))}
-          onPreset={(p: ColourPreset) => editFlower((f) => applyPreset(f, p))}
-          mixed={
-            request.type === 'bouquet'
-              ? {
-                  pressed: isMixed(request.bouquet),
-                  onToggle: () => editBouquet(setMixed(request.bouquet, !isMixed(request.bouquet))),
-                }
-              : undefined
-          }
-        />
-        <PointEstimate count={studio.estimatedPoints} />
-        <RenderPanel
-          style={studio.style}
-          updateStyle={studio.updateStyle}
-          resetCamera={studio.resetCamera}
-          stats={studio.stats}
-          renderer={studio.renderer}
-          reportError={studio.reportError}
-        />
-        <ExportPanel renderer={studio.renderer} reportError={studio.reportError} />
-        <ShareLink request={studio.request} style={studio.style} />
-        <UploadCard />
+        <div className="ctl-footer">
+          <button ref={resetRef} type="button" className="ctl-btn ctl-quiet" onClick={reset}>
+            Reset to defaults
+          </button>
+          {undo && (
+            <div className="studio-toast" role="status">
+              <span>Settings reset to defaults.</span>
+              <button type="button" className="ctl-btn" onClick={doUndo}>
+                Undo
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

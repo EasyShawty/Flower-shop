@@ -48,22 +48,20 @@ describe('hexToRgb01', () => {
 
 describe('assertModeSupported', () => {
   const codeOf = (fn: () => void) => { try { fn(); return 'none'; } catch (e) { return e instanceof StudioError ? e.code : 'other'; } };
-  it("throws NOT_IMPLEMENTED for 'words' only", () => {
-    expect(codeOf(() => assertModeSupported({ mode: 'words' }))).toBe('NOT_IMPLEMENTED');
+  it('accepts all three modes since v1.6', () => {
+    expect(codeOf(() => assertModeSupported({ mode: 'words' }))).toBe('none');
     expect(codeOf(() => assertModeSupported({ mode: 'ascii' }))).toBe('none');
     expect(codeOf(() => assertModeSupported({ mode: 'points' }))).toBe('none');
-    expect(IMPLEMENTED_MODES).toEqual(['points', 'ascii']);
+    expect(IMPLEMENTED_MODES).toEqual(['points', 'ascii', 'words']);
   });
   it('ignores patches without a valid mode (garbage is clamped elsewhere, not thrown)', () => {
     expect(codeOf(() => assertModeSupported(undefined))).toBe('none');
     expect(codeOf(() => assertModeSupported({ pointSize: 1 }))).toBe('none');
     expect(codeOf(() => assertModeSupported({ mode: 'nope' as never }))).toBe('none');
   });
-  it('rejects the whole patch: callers check first, so the stored mode and other fields stay unchanged', () => {
-    let style = { ...base } as RenderStyle;
-    const patch = { mode: 'words', pointSize: 0.1 } as const;
-    try { assertModeSupported(patch); style = clampStyle(patch, style); } catch { /* expected */ }
-    expect(style.mode).toBe('points');
-    expect(style.pointSize).toBe(base.pointSize);
+  it('keeps the other fields of a words patch', () => {
+    const style = clampStyle({ mode: 'words', pointSize: 0.1 }, base);
+    expect(style.mode).toBe('words');
+    expect(style.pointSize).toBe(0.1);
   });
 });

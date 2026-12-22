@@ -54,11 +54,9 @@ describe('glyph selection', () => {
 });
 
 describe('ASCII lighting vs the points-mode shader', () => {
-  it('shares the base ambient + Lambert terms; wrap, glow, sheen, AO, detail and the subtler rim are points-only', () => {
-    expect(POINTS_VERTEX).toContain(`${SHADE.ambient.toFixed(2)} + ${SHADE.diffuse.toFixed(2)} * diff`);
-    // Points mode no longer uses ASCII's rim strength, on purpose (documented in shaders.ts and ascii.ts).
-    expect(POINTS_VERTEX).not.toContain(`${SHADE.rim.toFixed(2)} * rim`);
-    for (const name of ['aAO', 'aPart', 'aUv', 'aTangent', 'wrapExtra', 'sheen', 'glow']) expect(POINTS_VERTEX).toContain(name);
+  it('points mode has its own warm key / cool fill / rim / translucency lighting; ASCII keeps the simple formula', () => {
+    for (const name of ['uKeyDir', 'fillDir', 'wrap', 'rim', 'back * through', 'deep', 'over']) expect(POINTS_VERTEX).toContain(name);
+    expect(POINTS_VERTEX).not.toContain(`${SHADE.ambient.toFixed(2)} + ${SHADE.diffuse.toFixed(2)} * diff`);
   });
   it('litFactor: lighting 0 is flat; 1 follows the simple shade; back faces are flipped', () => {
     expect(litFactor(1, 1, 0)).toBe(1);
@@ -329,5 +327,46 @@ describe('thin parts never break', () => {
     const g2 = new AsciiRasterizer().run(input({ ...s, count: 5, flowers: s.flowers, parts, lighting: 0 }));
     expect(fillThinGaps(g2)).toBe(f1);
     expect(THIN_MIN_BRIGHTNESS).toBeGreaterThan(0.2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v1.6: heads, leaves and stems read as separate shapes
+// ---------------------------------------------------------------------------
+import { LEAF_GLYPHS, headGaps, stemGlyph, type CellGrid } from '../../src/rendering/ascii';
+
+function grid(rowsText: string[], flowerOf: (c: number, r: number) => number = () => 0): CellGrid {
+  const rows = rowsText.length, cols = rowsText[0].length, n = rows * cols;
+  const g: CellGrid = { cols, rows, depth: new Float32Array(n).fill(Infinity), weight: new Float32Array(n), sumV: new Float32Array(n), sumR: new Float32Array(n), sumG: new Float32Array(n), sumB: new Float32Array(n), part: new Uint8Array(n).fill(255), flower: new Uint8Array(n), edge: new Uint8Array(n) };
+  rowsText.forEach((line, r) => [...line].forEach((ch, c) => {
+    if (ch === '.') return;
+    const i = r * cols + c;
+    g.weight[i] = 1; g.depth[i] = 5 + flowerOf(c, r) * 0.1; g.sumV[i] = g.sumR[i] = 0.8; g.part[i] = ch === 'H' ? 0 : ch === 'S' ? 1 : 2; g.flower[i] = flowerOf(c, r);
+  }));
+  return g;
+}
+const draw = (g: CellGrid, shapes = true) => {
+  const lines = Array.from({ length: g.rows }, () => Array(g.cols).fill(' '));
+  resolveCells(g, { glyphs: toGlyphs(' .:-=+*#%@'), depthFade: 0, near: 0, far: 10, colorMode: 'source', bg: [0, 0, 0], shapes, gaps: shapes ? headGaps(g) : undefined, protectThin: true }, (c, r, ch) => { lines[r][c] = ch; });
+  return lines.map((l) => l.join(''));
+};
+
+describe('separate shapes', () => {
+  it('stems are lines that follow their direction', () => {
+    expect(draw(grid(['.S.', '.S.', '.S.']))).toEqual([' | ', ' | ', ' | ']);
+    expect(draw(grid(['..S', '.S.', 'S..']))[1]).toBe(' / ');
+    expect(draw(grid(['S..', '.S.', '..S']))[1]).toBe(' \\ ');
+    expect(stemGlyph(grid(['SSS']), 1, 0)).toBe('-');
+  });
+  it('leaves use their own characters, heads keep the ramp', () => {
+    const out = draw(grid(['LL..HH']));
+    for (const ch of out[0].slice(0, 2)) expect(LEAF_GLYPHS as readonly string[]).toContain(ch);
+    for (const ch of out[0].slice(4)) expect(' .:-=+*#%@'.slice(1)).toContain(ch);
+  });
+  it('neighbouring heads get a clear line between them (the farther flower gives way)', () => {
+    const g = grid(['HHHHHH', 'HHHHHH'], (c) => (c < 3 ? 0 : 1));
+    expect(draw(g)).toEqual([draw(g)[0], draw(g)[0]]);
+    for (const line of draw(g)) { expect(line[3]).toBe(' '); expect(line[2]).not.toBe(' '); expect(line[4]).not.toBe(' '); }
+    expect(draw(grid(['HHHHHH']))[0]).not.toContain(' '); // one flower: no gaps inside a head
   });
 });

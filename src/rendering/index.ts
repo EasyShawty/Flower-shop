@@ -27,18 +27,20 @@ import {
   type QualityLevel, type QualityState, type ResState,
 } from './quality';
 import { computeAmbientOcclusion, subsampleCloud } from './occlusion';
-import { scrambleBucket, type AssemblyParams } from './assembly';
+import { assemblyDelays, type AssemblyParams } from './assembly';
+import { layoutWords, type WordInstances } from '../utils/wordLayout';
+import { WORDS, atlasCell, atlasLayout, instancesByGroup } from './words';
 import {
   HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose,
   type GroupIndex, type PetalStats, type RestPose,
 } from './pluck';
 import {
-  PHYS, PointerTracker, addImpulse, computeFlowerPhysics, createSprings, impulseCoefficients, nextAutoRotate,
-  pointerImpulseScale, resetSprings, stepSprings, type AutoRotateState, type FlowerPhysics, type HeadOnScreen,
+  BRUSH, BrushField, PointerTracker, brushStrength, computeFlowerPhysics, nextAutoRotate,
+  type AutoRotateState, type FlowerPhysics,
 } from './physics';
 import { DEFAULT_BOUNDS, DEFAULT_VIEW_DIRECTION, computeBounds, fitView, frameDistance, type Bounds } from './framing';
-import { POINTS_FRAGMENT, POINTS_VERTEX } from './shaders';
-import { AsciiRasterizer, CELL_ASPECT, fillThinGaps, flagDepthEdges, keyToCss, quantKey, resolveCells, toGlyphs } from './ascii';
+import { POINTS_FRAGMENT, POINTS_VERTEX, WORDS_FRAGMENT, WORDS_VERTEX } from './shaders';
+import { AsciiRasterizer, CELL_ASPECT, fillThinGaps, flagDepthEdges, headGaps, keyToCss, quantKey, resolveCells, toGlyphs } from './ascii';
 import { assertModeSupported, clampStyle, hexToRgb01 } from './style';
 
 export interface RendererDebugHandles {
@@ -46,10 +48,12 @@ export interface RendererDebugHandles {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
-  /** Dev/test only: apply a physics impulse to a flower (unit direction dx, dy in model space; strength 1 = full-speed hit). */
+  /** Dev/test only: brush a flower's head once (dir x, y in screen space, y up; strength 1 = fast swipe). */
   poke: (flower: number, dx: number, dy: number, strength?: number) => void;
-  /** Dev/test only: current tilt of a flower and whether the springs are awake. */
-  physicsState: (flower: number) => { tx: number; ty: number; awake: boolean };
+  /** Dev/test only: whether any brush touch is still moving points. */
+  physicsState: () => { awake: boolean; stamps: number };
+  /** Dev/test only: number of word instances currently built. */
+  wordCount: () => number;
   /** Dev/test only: assembly progress 0..1 (1 = finished or inactive) and the extra pluck draw's point count. */
   assemblyProgress: () => number;
   /** Dev/test only: the groupId of the petal nearest the screen point (CSS px) within radiusPx, or null. */
@@ -101,21 +105,26 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   controls.dampingFactor = 0.06;
 
   const SLOTS = MAX_FLOWERS + 1; // the last slot belongs to plucked petals: no bend, full detail
-  const uPhysArrRef = new Float32Array(SLOTS * 4);
-  const uTiltArrRef = new Float32Array(SLOTS * 2);
+  const brush = new BrushField();
+  const clock0 = performance.now();
+  const seconds = (ms: number) => (ms - clock0) / 1000;
   const uKeepArr = new Float32Array(SLOTS).fill(1);
   const uSizeArr = new Float32Array(SLOTS).fill(style.pointSize);
   const material = new THREE.ShaderMaterial({
     vertexShader: POINTS_VERTEX,
     fragmentShader: POINTS_FRAGMENT,
     uniforms: {
-      uPhys: { value: uPhysArrRef },
-      uTilt: { value: uTiltArrRef },
+      uTouch: { value: brush.touch },
+      uTouchDir: { value: brush.dir },
+      uTouchCount: { value: 0 },
+      uTime: { value: 0 },
+      uViewport: { value: new THREE.Vector2(1, 1) },
+      uDots: { value: 0 },
       uSize: { value: uSizeArr },
       uKeep: { value: uKeepArr },
       uAsm: { value: 1 },
       uAsmAll: { value: 1 },
-      uAsmP: { value: new THREE.Vector3(1, 0, 1) },
+      uAsmRadius: { value: 1 },
       uHiGroup: { value: -1 },
       uScale: { value: 1 },
       uLighting: { value: style.lighting },
@@ -141,7 +150,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   let overlayCtx: CanvasRenderingContext2D | null = null;
   let containerPositionChanged = false;
   let containerPositionBefore = '';
-  let cloudData: { count: number; positions: Float32Array; normals: Float32Array; colors: Float32Array; flowers?: Float32Array; parts?: Uint8Array; groups?: Float32Array } | null = null;
+  let cloudData: { count: number; positions: Float32Array; normals: Float32Array; colors: Float32Array; flowers?: Float32Array; parts?: Uint8Array; groups?: Float32Array; delays?: Float32Array } | null = null;
 
   // Pluck, hover and assembly (v1.5)
   const hiddenGroups = new Uint8Array(65536); // 1 = plucked (not in the main draw)
@@ -160,18 +169,23 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   let hoverGroup = -1;
   const hoverListeners = new Set<(h: PetalHover | null) => void>();
   const hover = new HoverTracker();
-  const asm = { active: false, startMs: 0, durationMs: 900, all: true, params: { radius: 1, zmin: 0, invHeight: 1 } as AssemblyParams };
+  const asm = { active: false, startMs: 0, durationMs: 3000, all: true, params: { radius: 1 } as AssemblyParams };
 
   // Mouse physics + auto-rotate pause (v1.4)
-  const springs = createSprings();
+  // Words mode (v1.6)
+  let cloudRef: PointCloud | null = null;
+  let cloudSerial = 0;
+  let delaysArr: Float32Array | null = null;
+  let wordsMat: THREE.ShaderMaterial | null = null;
+  let wordsObj: THREE.Mesh | null = null;
+  let atlasTex: THREE.CanvasTexture | null = null;
+  let atlasKey = '';
+  let wordsKey = '';
+  let wordData: { inst: WordInstances; byGroup: Map<number, number[]>; pos: Float32Array; tan: Float32Array; nor: Float32Array; state: Float32Array } | null = null;
   let physicsInfo: FlowerPhysics[] | null = null;
   const tracker = new PointerTracker();
   let pointerDown = false;
   let autoRot: AutoRotateState = { factor: 1, sinceUpMs: 1e9 };
-  const tmpInv = new THREE.Matrix4();
-  const tmpDir = new THREE.Vector3();
-  const tmpRight = new THREE.Vector3();
-  const tmpUp = new THREE.Vector3();
   const rasterizer = new AsciiRasterizer();
   const tmpMV = new THREE.Matrix4();
   const keyView = new THREE.Vector3();
@@ -290,6 +304,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     u.uDepthFade.value = depthFadeOverride ?? style.depthFade;
     const [r, g, b] = hexToRgb01(style.background);
     (u.uBg.value as THREE.Vector3).set(r, g, b);
+    (u.uViewport.value as THREE.Vector2).set(viewW, viewH);
     gl.getDrawingBufferSize(tmpV2);
     u.uScale.value = tmpV2.y / (2 * Math.tan(FOV_RAD / 2));
     const d = camera.position.distanceTo(controls.target);
@@ -336,16 +351,16 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   }
 
   function stepResolution(ms: number, moving: boolean): void {
-    const minScale = style.mode === 'points' ? QUALITY_PARAMS[activeLevel()].minScale : 1;
+    const minScale = style.mode !== 'ascii' ? QUALITY_PARAMS[activeLevel()].minScale : 1;
     resState = nextResolutionScale(resState, moving, ms, minScale);
-    applyRenderScale(style.mode === 'points' ? quantizeScale(resState.scale) : 1);
+    applyRenderScale(style.mode !== 'ascii' ? quantizeScale(resState.scale) : 1);
   }
 
   // ---- Assembly, pluck and hover (v1.5) ---------------------------------------
   function writeAsmUniforms(progress: number): void {
     material.uniforms.uAsm.value = progress;
     material.uniforms.uAsmAll.value = asm.all ? 1 : 0;
-    (material.uniforms.uAsmP.value as THREE.Vector3).set(asm.params.radius, asm.params.zmin, asm.params.invHeight);
+    material.uniforms.uAsmRadius.value = asm.params.radius;
   }
 
   function uploadStateRange(first: number, last: number): void {
@@ -367,7 +382,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     asm.all = all;
     asm.durationMs = Math.max(50, durationMs);
     asm.startMs = performance.now();
-    asm.params = { radius: Math.max(bounds.radius, 0.05), zmin: bounds.min[2], invHeight: 1 / Math.max(1e-3, bounds.max[2] - bounds.min[2]) };
+    asm.params = { radius: Math.max(bounds.radius, 0.05) };
     writeAsmUniforms(0);
   }
 
@@ -390,6 +405,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
           if (idx.length) { lo = Math.min(lo, idx[0]); hi = Math.max(hi, idx[idx.length - 1]); }
         }
         if (hi >= 0) uploadStateRange(lo, hi);
+        setWordState(null, 0);
       }
     }
   }
@@ -416,7 +432,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     return pickPetal({
       petalPoints: groupIdx.petalPoints, positions: src.positions, groups: src.groupIds, hidden: hiddenGroups,
       modelView: tmpMV.elements, projection: camera.projectionMatrix.elements, width: viewW, height: viewH,
-      px: x, py: y, radiusPx, flowers: src.flowers, bend: { pivots: uPhysArrRef, tilt: uTiltArrRef },
+      px: x, py: y, radiusPx,
     });
   }
 
@@ -459,6 +475,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     geo.setAttribute('aGroup', new THREE.BufferAttribute(buf.groups, 1));
     geo.setAttribute('aRank', new THREE.BufferAttribute(new Float32Array(total), 1));
     geo.setAttribute('aState', new THREE.BufferAttribute(new Uint8Array(total), 1));
+    geo.setAttribute('aDelay', new THREE.BufferAttribute(new Float32Array(total), 1));
     geo.setDrawRange(0, total);
     pluckObj = new THREE.Points(geo, material);
     pluckObj.frustumCulled = false;
@@ -476,6 +493,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       if (r.done && !force) continue;
       const pose = petalPose(r.stats, r.rest, r.groupId, (now - r.t0) / 1000);
       applyPose(r.idx, r.stats, pose, src, pluckBuf, r.at);
+      poseWords(r, pose);
       if (pose.done) r.done = true; else any = true;
     }
     const g = pluckObj.geometry;
@@ -483,6 +501,133 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     (g.getAttribute('aNormal') as THREE.BufferAttribute).needsUpdate = true;
     (g.getAttribute('aTangent') as THREE.BufferAttribute).needsUpdate = true;
     pluckAnimating = any;
+    markWords();
+  }
+
+  // ---- Words mode (v1.6) ----------------------------------------------------
+  function markWords(): void {
+    if (!wordsObj) return;
+    for (const name of ['iPos', 'iTan', 'iNor', 'iState']) (wordsObj.geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  function poseWords(r: PluckedRender, pose: ReturnType<typeof petalPose>): void {
+    const list = wordData?.byGroup.get(r.groupId);
+    if (!wordData || !list) return;
+    const m = list.length;
+    const dst = { positions: new Float32Array(m * 3), normals: new Float32Array(m * 3), tangents: new Float32Array(m * 3) };
+    const base = { positions: wordData.inst.position, normals: wordData.inst.normal, tangents: wordData.inst.tangent };
+    applyPose(list, r.stats, pose, base, dst, 0);
+    for (let j = 0; j < m; j++) {
+      const o = list[j] * 3;
+      wordData.pos.set(dst.positions.subarray(j * 3, j * 3 + 3), o);
+      wordData.nor.set(dst.normals.subarray(j * 3, j * 3 + 3), o);
+      wordData.tan.set(dst.tangents.subarray(j * 3, j * 3 + 3), o);
+    }
+  }
+
+  /** groups = null sets every word; otherwise the words of those groups also go back to their place on the flower. */
+  function setWordState(groups: number[] | null, value: number): void {
+    if (!wordData) return;
+    if (!groups) wordData.state.fill(value);
+    else {
+      for (const g of groups) {
+        for (const k of wordData.byGroup.get(g) ?? []) {
+          wordData.state[k] = value;
+          wordData.pos.set(wordData.inst.position.subarray(k * 3, k * 3 + 3), k * 3);
+          wordData.nor.set(wordData.inst.normal.subarray(k * 3, k * 3 + 3), k * 3);
+          wordData.tan.set(wordData.inst.tangent.subarray(k * 3, k * 3 + 3), k * 3);
+        }
+      }
+    }
+    markWords();
+  }
+
+  function removeWords(): void {
+    if (wordsObj) {
+      wordsObj.parent?.remove(wordsObj);
+      wordsObj.geometry.dispose();
+      wordsObj = null;
+    }
+    wordData = null;
+    wordsKey = '';
+  }
+
+  function buildAtlas(): void {
+    const key = style.words.join('\u0001');
+    if (key === atlasKey && atlasTex) return;
+    const layout = atlasLayout(style.words.length);
+    const cv = document.createElement('canvas');
+    cv.width = layout.width;
+    cv.height = layout.height;
+    const ctx = cv.getContext('2d');
+    if (!ctx) throw new StudioError('INTERNAL', 'A 2D canvas context is not available for words mode.');
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 46px ui-sans-serif, system-ui, Arial, sans-serif';
+    style.words.slice(0, 256).forEach((word, i) => {
+      const c = atlasCell(layout, i);
+      ctx.fillText(word, c.x + layout.cellW / 2, c.y + layout.cellH / 2, layout.cellW - 8);
+    });
+    atlasTex?.dispose();
+    atlasTex = new THREE.CanvasTexture(cv);
+    atlasTex.flipY = false;
+    atlasTex.anisotropy = 4;
+    atlasKey = key;
+    if (!wordsMat) {
+      wordsMat = new THREE.ShaderMaterial({
+        vertexShader: WORDS_VERTEX,
+        fragmentShader: WORDS_FRAGMENT,
+        // the lighting / brush / assembly uniforms are the SAME objects as the points material, so they stay in step
+        uniforms: { ...material.uniforms, uAtlas: { value: atlasTex }, uGrid: { value: new THREE.Vector2() }, uWordSize: { value: style.wordSize } },
+        side: THREE.DoubleSide,
+      });
+      if (wordsObj) wordsObj.material = wordsMat;
+    }
+    wordsMat.uniforms.uAtlas.value = atlasTex;
+    (wordsMat.uniforms.uGrid.value as THREE.Vector2).set(layout.cols, layout.rows);
+  }
+
+  /** Build or refresh the word instances when words mode is active; only then is any work done. */
+  function syncWords(): void {
+    const on = style.mode === 'words';
+    material.uniforms.uDots.value = on ? 1 : 0;
+    if (wordsObj) wordsObj.visible = on;
+    if (!on || !cloudRef || !src || !points) return;
+    buildAtlas();
+    wordsMat!.uniforms.uWordSize.value = style.wordSize;
+    const key = `${cloudSerial}|${style.words.length}|${style.wordDensity}`;
+    if (key === wordsKey && wordsObj) return;
+    removeWords();
+    const inst = layoutWords(cloudRef, { density: style.wordDensity, words: style.words.length, max: WORDS.max });
+    const n = inst.count;
+    const ao = new Float32Array(n * 2), part = new Float32Array(n), group = new Float32Array(n), word = new Float32Array(n);
+    const index = new Float32Array(n), delay = new Float32Array(n), state = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const i = inst.source[k];
+      ao[k * 2] = src.ao[i * 2]; ao[k * 2 + 1] = src.ao[i * 2 + 1];
+      part[k] = cloudRef.partIds[i];
+      group[k] = cloudRef.groupIds[i];
+      word[k] = inst.wordIndex[k];
+      index[k] = i;
+      delay[k] = delaysArr ? delaysArr[i] : 0;
+    }
+    const pos = inst.position.slice(), tan = inst.tangent.slice(), nor = inst.normal.slice();
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0]), 3));
+    geo.setIndex([0, 1, 2, 2, 1, 3]);
+    const add = (name: string, a: Float32Array, size: number) => geo.setAttribute(name, new THREE.InstancedBufferAttribute(a, size));
+    add('iPos', pos, 3); add('iTan', tan, 3); add('iNor', nor, 3); add('iColor', inst.color, 3); add('iAO', ao, 2);
+    add('iPart', part, 1); add('iGroup', group, 1); add('iWord', word, 1); add('iSize', inst.size, 1);
+    add('iIndex', index, 1); add('iDelay', delay, 1); add('iState', state, 1);
+    geo.instanceCount = n;
+    wordsObj = new THREE.Mesh(geo, wordsMat!);
+    wordsObj.frustumCulled = false;
+    wordsObj.visible = n > 0;
+    points.add(wordsObj);
+    wordData = { inst, byGroup: instancesByGroup(inst.source, cloudRef.groupIds, n), pos, tan, nor, state };
+    wordsKey = key;
+    if (pluckedR.length) updatePlucked(performance.now(), true);
   }
 
   function clearAllPlucked(): void {
@@ -513,48 +658,36 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
 
-  function writeTilt(): void {
-    for (let f = 0; f < MAX_FLOWERS; f++) { uTiltArrRef[f * 2] = springs.tx[f]; uTiltArrRef[f * 2 + 1] = springs.ty[f]; }
-  }
-
-  function stepPhysics(nowMs: number, dtSec: number): void {
-    if (asm.active) return; // physics (and picking) wait until the assembly has finished
-    if (!style.physics) {
-      if (springs.awake || uTiltArrRef.some((v) => v !== 0)) { resetSprings(springs); writeTilt(); }
-      return;
-    }
-    if (physicsInfo && points && points.visible) {
+  /** A fast pointer leaves short-lived touches; only the points under them rustle (see physics.brushOffset). */
+  function stepBrush(nowMs: number): void {
+    const t = seconds(nowMs);
+    material.uniforms.uTime.value = t;
+    if (!style.physics) brush.clear();
+    else if (!asm.active && points && points.visible) {
       const vel = tracker.velocity(nowMs);
-      const scale = pointerImpulseScale(vel.speed);
-      if (scale > 0) {
-        camera.updateMatrixWorld();
-        points.updateMatrixWorld(true);
-        tmpMV.multiplyMatrices(camera.matrixWorldInverse, points.matrixWorld);
+      const strength = brushStrength(vel.speed);
+      if (strength > 0) {
         const uCss = viewH / (2 * Math.tan(FOV_RAD / 2));
-        const heads: Array<HeadOnScreen | null> = physicsInfo.map((p) => {
-          if (!p.exists || !(p.headRadius > 0)) return null;
-          tmpV3.set(p.headX, p.headY, p.headZ).applyMatrix4(tmpMV);
-          const depth = -tmpV3.z;
-          if (!(depth > 1e-6)) return null;
-          return { sx: viewW / 2 + (tmpV3.x / depth) * uCss, sy: viewH / 2 - (tmpV3.y / depth) * uCss, r: (p.headRadius * uCss) / depth };
-        });
-        const coef = impulseCoefficients(heads, tracker.x, tracker.y);
-        if (coef.some((c) => c > 0)) {
-          // pointer velocity (screen px/s) -> world direction through the camera -> model space (inverse object rotation)
-          tmpRight.setFromMatrixColumn(camera.matrixWorld, 0);
-          tmpUp.setFromMatrixColumn(camera.matrixWorld, 1);
-          tmpDir.copy(tmpRight).multiplyScalar(vel.vx).addScaledVector(tmpUp, -vel.vy);
-          tmpInv.copy(points.matrixWorld).invert();
-          tmpDir.transformDirection(tmpInv);
-          const frameGain = Math.min(2, dtSec * 60); // keeps the per-frame impulse frame-rate independent
-          coef.forEach((c, f) => { if (c > 0) addImpulse(springs, f, tmpDir.x, tmpDir.y, c * scale * PHYS.impulseV * frameGain); });
-        }
+        const radiusPx = (BRUSH.radiusWorld * uCss) / Math.max(1e-3, camera.position.distanceTo(controls.target));
+        brush.add(tracker.x, tracker.y, Math.max(12, radiusPx), vel.vx, vel.vy, strength, t);
       }
     }
-    if (springs.awake) {
-      stepSprings(springs, dtSec);
-      writeTilt();
-    }
+    brush.update(t);
+    material.uniforms.uTouchCount.value = brush.count;
+  }
+
+  function pokeFlower(flower: number, dx: number, dy: number, strength: number): void {
+    const p = physicsInfo?.[flowerSlot(flower)];
+    if (!style.physics || !p || !p.exists || !points) return;
+    camera.updateMatrixWorld();
+    points.updateMatrixWorld(true);
+    tmpV3.set(p.headX, p.headY, p.headZ).applyMatrix4(points.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -tmpV3.z;
+    if (!(depth > 1e-6)) return;
+    const uCss = viewH / (2 * Math.tan(FOV_RAD / 2));
+    brush.add(viewW / 2 + (tmpV3.x / depth) * uCss, viewH / 2 - (tmpV3.y / depth) * uCss,
+      Math.max(12, (p.headRadius * uCss) / depth), dx, -dy, Math.min(1, Math.max(0, strength)), seconds(performance.now()));
+    material.uniforms.uTouchCount.value = brush.count;
   }
 
   // ---- ASCII mode (R2) -----------------------------------------------------
@@ -620,11 +753,11 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       slab: bounds.radius * 0.06,
       flowers: cloudData.flowers,
       parts: cloudData.parts,
-      bend: physicsInfo ? { pivots: uPhysArrRef, tilt: uTiltArrRef } : undefined,
+      brush: final ? undefined : { field: brush, now: seconds(performance.now()) },
       groups: cloudData.groups,
       hiddenGroups,
       hiGroup: final ? -1 : hoverGroup,
-      assembly: !final && asm.active ? { progress: asmProgress(performance.now()), params: asm.params, all: asm.all, groupFlags: asmGroupFlags } : undefined,
+      assembly: !final && asm.active ? { progress: asmProgress(performance.now()), params: asm.params, all: asm.all, delays: cloudData.delays, groupFlags: asmGroupFlags } : undefined,
     }, pluckBuf ? { count: pluckBuf.count, positions: pluckBuf.positions, normals: pluckBuf.normals, colors: pluckBuf.colors, flowers: pluckBuf.flowers, parts: pluckBuf.parts } : undefined);
     const nearD = Math.max(0, d - bounds.radius), farD = d + bounds.radius;
     fillThinGaps(grid);
@@ -652,7 +785,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         tintFlowers: true,
         edges: true,
         protectThin: true,
-        scrambleBucket: !final && asm.active ? scrambleBucket(performance.now() - asm.startMs) : undefined,
+        shapes: true,
+        gaps: headGaps(grid),
       },
       (col, row, glyph, r, g, b) => {
         const key = quantKey(r, g, b);
@@ -681,9 +815,11 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     if (style.mode === 'ascii') {
       ensureOverlay();
       overlay!.style.display = 'block';
+      syncWords();
       asciiFrame();
     } else {
       if (overlay) overlay.style.display = 'none';
+      syncWords();
       renderNow();
     }
   }
@@ -707,7 +843,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       if (style.autoRotate && points) points.rotation.z += style.autoRotateSpeed * dt * autoRot.factor;
       updateAssembly(now);
       updatePlucked(now);
-      stepPhysics(now, Math.min(Math.max(rawMs / 1000, 0), PHYS.maxDt)); // real elapsed time (capped), not the clamped dt
+      stepBrush(now);
       if (!asm.active && PLUCK_DWELL_MS >= 0 && hover.tick(now, PLUCK_DWELL_MS)) {
         const [hx, hy] = hover.position;
         const g = runPick(hx, hy);
@@ -722,7 +858,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       const rotating = style.autoRotate && style.autoRotateSpeed !== 0 && autoRot.factor > 0.01 && !!points && points.visible;
       const realMs = Math.min(Math.max(rawMs, 0), 2000); // real elapsed time: slow frames must not slow the clocks
       stepResolution(realMs, cameraMoved || rotating);
-      if (style.mode === 'points') updateLod(realMs);
+      if (style.mode !== 'ascii') updateLod(realMs);
       redraw();
       frames++;
       if (style.quality === 'auto' && rawMs > 0 && rawMs < 250) {
@@ -741,7 +877,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         mode: style.mode,
         quality: activeLevel(),
         resolutionScale: renderScale,
-        pointsDrawn: style.mode === 'points' ? pointsDrawn : cloudData ? cloudData.count : 0,
+        pointsDrawn: style.mode === 'words' ? (wordData ? wordData.inst.count : 0) : style.mode === 'points' ? pointsDrawn : cloudData ? cloudData.count : 0,
         plucked: pluckMgr.count,
       };
       frames = 0;
@@ -811,10 +947,13 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       geometry.setAttribute('aAO', new THREE.BufferAttribute(ao, 2));
       geometry.setAttribute('aFlower', new THREE.BufferAttribute(flowerSlots, 1));
       geometry.setAttribute('aGroup', new THREE.BufferAttribute(groupIds, 1));
+      physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
+      const delays = assemblyDelays(cloud.positions, cloud.partIds, flowerSlots, n, physicsInfo);
       const newState = new Uint8Array(n);
       const newStateAttr = new THREE.BufferAttribute(newState, 1);
       geometry.setAttribute('aRank', new THREE.BufferAttribute(ranks, 1));
       geometry.setAttribute('aState', newStateAttr);
+      geometry.setAttribute('aDelay', new THREE.BufferAttribute(delays, 1));
       geometry.setDrawRange(0, n);
 
       clearAllPlucked(); // plucked petals belong to the old cloud (also clears hover)
@@ -844,16 +983,13 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       pluckMgr.setIndex(groupIdx);
       hiddenGroups.fill(0);
       asmGroupFlags.fill(0);
-      physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
-      for (let f = 0; f < MAX_FLOWERS; f++) {
-        const p = physicsInfo[f];
-        uPhysArrRef[f * 4] = p.pivotX; uPhysArrRef[f * 4 + 1] = p.pivotY; uPhysArrRef[f * 4 + 2] = p.pivotZ;
-        uPhysArrRef[f * 4 + 3] = p.exists ? 1 / p.height : 0;
-      }
-      resetSprings(springs);
-      uTiltArrRef.fill(0);
+      brush.clear();
+      removeWords(); // rebuilt below if words mode is active
+      cloudRef = cloud;
+      cloudSerial++;
+      delaysArr = delays;
       cloudData = subsampleCloud(
-        { count: n, positions: cloud.positions, normals: cloud.normals, colors: cloud.colors, flowers: flowerSlots, parts: cloud.partIds, groups: groupIds },
+        { count: n, positions: cloud.positions, normals: cloud.normals, colors: cloud.colors, flowers: flowerSlots, parts: cloud.partIds, groups: groupIds, delays },
         ASCII_MAX_POINTS,
       );
 
@@ -865,6 +1001,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       }
       asm.active = false;
       writeAsmUniforms(1);
+      syncWords();
       if (style.assembly && n > 0) startAssembly(true, style.assemblyMs); // after the heavy work above, so the clock starts now
     },
 
@@ -873,9 +1010,11 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       assertModeSupported(patch); // throws NOT_IMPLEMENTED for 'words'; nothing is applied
       const prevMode = style.mode;
       const prevQuality = style.quality;
+      const prevWords = `${style.words.join('\u0001')}|${style.wordDensity}|${style.wordSize}`;
       style = clampStyle(patch, style);
       gl.setClearColor(style.background, 1);
       if (style.mode !== prevMode) applyMode();
+      else if (style.mode === 'words' && prevWords !== `${style.words.join('\u0001')}|${style.wordDensity}|${style.wordSize}`) syncWords();
       if (style.quality !== prevQuality) refreshPixelRatio();
     },
 
@@ -937,7 +1076,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         const asmBefore = material.uniforms.uAsm.value as number, hiBefore = material.uniforms.uHiGroup.value as number;
         material.uniforms.uAsm.value = 1; // exports show the finished flower
         material.uniforms.uHiGroup.value = -1;
-        restoreUniforms = () => { material.uniforms.uAsm.value = asmBefore; material.uniforms.uHiGroup.value = hiBefore; };
+        material.uniforms.uTouchCount.value = 0;
+        restoreUniforms = () => { material.uniforms.uAsm.value = asmBefore; material.uniforms.uHiGroup.value = hiBefore; material.uniforms.uTouchCount.value = brush.count; };
         renderNow(transparent ? 0 : undefined); // no fade-to-background on a transparent PNG
         zeroSize = wasZero;
         pending = new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -988,6 +1128,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     restorePlucked(): void {
       if (disposed || pluckedR.length === 0) return;
       let any = false;
+      setWordState(pluckedR.map((r) => r.groupId), 2);
       for (const r of pluckedR) {
         hiddenGroups[r.groupId] = 0;
         asmGroupFlags[r.groupId] = 1;
@@ -1024,6 +1165,12 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         overlayCtx = null;
       }
       if (containerPositionChanged) container.style.position = containerPositionBefore;
+      removeWords();
+      wordsMat?.dispose();
+      wordsMat = null;
+      atlasTex?.dispose();
+      atlasTex = null;
+      cloudRef = null;
       if (pluckObj) { pluckObj.parent?.remove(pluckObj); pluckObj.geometry.dispose(); pluckObj = null; }
       pluckBuf = null;
       pluckedR = [];
@@ -1055,17 +1202,18 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   resize();
   updateClipAndLimits();
   frameCamera(); // default framing so resetCamera() / first frame work before any cloud
-  if (style.mode === 'ascii') applyMode();
+  if (style.mode !== 'points') applyMode();
   raf = requestAnimationFrame(tick);
 
   debugHandles.set(api, {
     gl, scene, camera, controls,
-    poke: (flower, dx, dy, strength = 1) => addImpulse(springs, flower, dx, dy, strength * PHYS.impulseV),
+    poke: (flower, dx, dy, strength = 1) => pokeFlower(flower, dx, dy, strength),
+    wordCount: () => (wordData ? wordData.inst.count : 0),
     assemblyProgress: () => asmProgress(performance.now()),
     pickPetalAt: (x, y, radiusPx = 8) => {
       return runPick(x, y, radiusPx);
     },
-    physicsState: (flower) => { const f = flowerSlot(flower); return { tx: springs.tx[f], ty: springs.ty[f], awake: springs.awake }; },
+    physicsState: () => ({ awake: brush.count > 0, stamps: brush.count }),
   });
   return api;
 };

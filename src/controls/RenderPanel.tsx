@@ -7,6 +7,24 @@ import { autoQualityLabel } from './quality';
 import { WordsPanel } from './WordsPanel';
 import { runRendererAction } from './quiet';
 
+/** Render mode, with the word controls directly under it in Words mode. */
+export function RenderModeControl(props: {
+  style: RenderStyle;
+  updateStyle: (patch: Partial<RenderStyle>) => void;
+}) {
+  return (
+    <>
+      <RadioGroup<RenderMode>
+        legend="Render mode"
+        value={props.style.mode}
+        options={RENDER_MODE_OPTIONS}
+        onChange={(mode) => props.updateStyle({ mode })}
+      />
+      {props.style.mode === 'words' && <WordsPanel style={props.style} updateStyle={props.updateStyle} />}
+    </>
+  );
+}
+
 export function RenderPanel(props: {
   style: RenderStyle;
   updateStyle: (patch: Partial<RenderStyle>) => void;
@@ -36,13 +54,6 @@ export function RenderPanel(props: {
 
   return (
     <Section title="Render">
-      <RadioGroup<RenderMode>
-        legend="Render mode"
-        value={s.mode}
-        options={RENDER_MODE_OPTIONS}
-        onChange={(mode) => updateStyle({ mode })}
-      />
-      {s.mode === 'words' && <WordsPanel style={s} updateStyle={updateStyle} />}
       <SelectField<RenderQuality>
         label="Quality"
         value={s.quality}

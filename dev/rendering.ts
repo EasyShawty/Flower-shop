@@ -242,6 +242,7 @@ async function runChecks(): Promise<string> {
     r.setPointCloud(makeFakeCloud({ seed: 3, targetPoints: 20_000 }));
     await nextFrames(2);
     const geo0 = memory(r).geometries;
+    const h11 = getDebugHandles(r)!;
     r.setStyle({ mode: 'ascii' });
     await nextFrames(3);
     const overlay = c.querySelector('canvas') as HTMLCanvasElement; // overlay is inserted before the GL canvas
@@ -253,9 +254,11 @@ async function runChecks(): Promise<string> {
     row('11a ascii draws glyph pixels', lit > 200 && c.querySelectorAll('canvas').length === 2, `non-background px=${lit}, canvases=${c.querySelectorAll('canvas').length}`);
     const calls = await new Promise<RenderStats>((res) => { const off = r.onStats((s) => { off(); res(s); }); });
     row('11b stats report ascii, 0 GL draw calls', calls.mode === 'ascii' && calls.drawCalls === 0, `mode=${calls.mode}, drawCalls=${calls.drawCalls}`);
-    let code = 'none';
-    try { r.setStyle({ mode: 'words' }); } catch (e) { code = e instanceof StudioError ? e.code : 'other'; }
-    row("11c 'words' throws NOT_IMPLEMENTED, mode unchanged", code === 'NOT_IMPLEMENTED' && r.getStyle().mode === 'ascii', `code=${code}, mode=${r.getStyle().mode}`);
+    r.setStyle({ mode: 'words' });
+    await nextFrames(3);
+    row("11c 'words' is accepted and drawn", r.getStyle().mode === 'words' && h11.wordCount() > 0, `mode=${r.getStyle().mode}, words=${h11.wordCount()}`);
+    r.setStyle({ mode: 'ascii' });
+    await nextFrames(2);
     const blob = await r.exportImage({ width: 400, height: 300 });
     const bmp = await createImageBitmap(blob);
     row('11d ascii export 400x300', bmp.width === 400 && bmp.height === 300, `decoded ${bmp.width}x${bmp.height}`);
@@ -338,18 +341,17 @@ async function runChecks(): Promise<string> {
     const r = createRenderer(c, { initialStyle: { assembly: false, autoRotate: false } });
     r.setPointCloud(makeFakeBouquet({ flowers: 7, totalPoints: 100_000 }));
     const h = getDebugHandles(r)!;
+    await nextFrames(3);
     h.poke(0, 1, 0, 1);
-    await new Promise((res) => setTimeout(res, 250));
-    const swung = Math.abs(h.physicsState(0).tx);
+    const started = h.physicsState().awake;
     const w0 = performance.now();
-    while (h.physicsState(0).awake && performance.now() - w0 < 6000) await new Promise((res) => setTimeout(res, 50));
-    const asleepAfter = performance.now() - w0 + 250;
-    const after = h.physicsState(0);
-    row('14a poke swings a flower and it settles and sleeps', swung > 0.02 && after.tx === 0 && !after.awake, `tilt at 250 ms ${swung.toFixed(3)} rad, asleep after ${asleepAfter.toFixed(0)} ms (limit 6250), tx=${after.tx}, awake=${after.awake}`);
+    while (h.physicsState().awake && performance.now() - w0 < 5000) await nextFrames(1);
+    const settled = performance.now() - w0;
+    row('14a a brush touch rustles and is over within about 0.7 s', started && !h.physicsState().awake && settled < 5000, `asleep after ${settled.toFixed(0)} ms (touch life 700 ms)`);
     r.setStyle({ physics: false });
     h.poke(1, 1, 0, 1);
-    await nextFrames(4);
-    row('14b physics:false means no motion', h.physicsState(1).tx === 0 && !h.physicsState(1).awake, `tx=${h.physicsState(1).tx}`);
+    await nextFrames(2);
+    row('14b physics:false means no motion', !h.physicsState().awake && h.physicsState().stamps === 0, `stamps=${h.physicsState().stamps}`);
     r.dispose();
     c.remove();
   });
@@ -370,7 +372,7 @@ async function runChecks(): Promise<string> {
 
   await attempt('16 assembly', async () => {
     const c = tempContainer(400, 300);
-    const r = createRenderer(c, { initialStyle: { autoRotate: false } }); // assembly on (default 900 ms)
+    const r = createRenderer(c, { initialStyle: { autoRotate: false, assemblyMs: 3000 } }); // assembly on
     const h = getDebugHandles(r)!;
     const t0 = performance.now();
     r.setPointCloud(makeFakeBouquet({ flowers: 7, totalPoints: 100_000 }));
@@ -378,7 +380,7 @@ async function runChecks(): Promise<string> {
     while (h.assemblyProgress() < 1 && performance.now() - t0 < 8000) await nextFrames(1);
     const ms = performance.now() - t0;
     await nextFrames(2);
-    row('16 assembly plays for assemblyMs then stops', p0 < 0.5 && ms >= 850 && ms < 8000 && h.gl.info.render.calls === 1, `started at progress ${p0.toFixed(2)}, finished after ${ms.toFixed(0)} ms (assemblyMs ${r.getStyle().assemblyMs}), draw calls ${h.gl.info.render.calls}`);
+    row('16 assembly plays for assemblyMs then stops', p0 < 0.5 && ms >= 2800 && ms < 8000 && h.gl.info.render.calls === 1, `started at progress ${p0.toFixed(2)}, finished after ${ms.toFixed(0)} ms (assemblyMs ${r.getStyle().assemblyMs}), draw calls ${h.gl.info.render.calls}`);
     r.playAssembly();
     const again = h.assemblyProgress();
     row('16b playAssembly replays it', again < 0.5, `progress right after replay ${again.toFixed(2)}`);
@@ -430,6 +432,32 @@ async function runChecks(): Promise<string> {
     while (h.assemblyProgress() < 1) await nextFrames(1);
     const stats2 = await new Promise<RenderStats>((res) => { const o = r.onStats((s) => { o(); res(s); }); });
     row('17c ASCII draws with a plucked petal; restore returns to 1 draw call', lit > 100 && callsRestored === 1 && stats2.plucked === 0, `ascii glyph px=${lit}, calls after restore ${callsRestored}, plucked=${stats2.plucked}`);
+    r.dispose();
+    c.remove();
+  });
+
+  await attempt('18 words', async () => {
+    const c = tempContainer(640, 440);
+    const r = createRenderer(c, { initialStyle: { assembly: false, autoRotate: false } });
+    const h = getDebugHandles(r)!;
+    r.setPointCloud(makeFakeBouquet({ flowers: 7, totalPoints: 363_000 }));
+    await nextFrames(3);
+    const cam = h.camera.position.clone();
+    r.setStyle({ mode: 'words' });
+    await nextFrames(3);
+    const n7 = h.wordCount(), calls = h.gl.info.render.calls;
+    const failed = (h.gl.info.programs ?? []).filter((p) => (p as unknown as { diagnostics?: unknown }).diagnostics).length;
+    row('18a words mode: shaders compile, instances, 2 draw calls', failed === 0 && n7 > 0 && n7 <= 8000 && calls === 2, `7 flowers: ${n7} words, calls=${calls}, failedPrograms=${failed}`);
+    const mem0 = memory(r);
+    for (let i = 0; i < 12; i++) { r.setStyle({ mode: (['points', 'ascii', 'words'] as const)[i % 3] }); await nextFrames(1); }
+    r.setStyle({ mode: 'words' });
+    await nextFrames(3);
+    const mem1 = memory(r);
+    row('18b repeated mode switches: no leaks, camera unchanged', mem1.geometries === mem0.geometries && mem1.textures === mem0.textures && h.camera.position.distanceTo(cam) < 1e-9, `geometries ${mem0.geometries} -> ${mem1.geometries}, textures ${mem0.textures} -> ${mem1.textures}`);
+    const bmp = await createImageBitmap(await r.exportImage({ width: 800, height: 600 }));
+    r.setPointCloud(makeFakeBouquet({ flowers: 25, totalPoints: 375_000 }));
+    await nextFrames(3);
+    row('18c 25 flowers and PNG export in words mode', bmp.width === 800 && h.wordCount() > 0 && h.wordCount() <= 8000, `25 flowers: ${h.wordCount()} words, export ${bmp.width}x${bmp.height}`);
     r.dispose();
     c.remove();
   });

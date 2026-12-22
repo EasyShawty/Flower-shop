@@ -3,8 +3,7 @@
  *
  * - mockGeometry returns a small, contract-valid sphere cloud per flower.
  * - mockCreateRenderer draws that cloud with a 2D canvas (no WebGL needed).
- *   It does NOT implement 'ascii' or 'words' mode: setStyle throws
- *   StudioError('NOT_IMPLEMENTED') for them, so the UI's error path can be tried.
+ *   It accepts every render mode but always draws points.
  *
  * Nothing here imports from src/geometry or src/rendering.
  */
@@ -268,8 +267,7 @@ export const mockCreateRenderer: CreateRenderer = (container, options) => {
 
   let style: RenderStyle = { ...DEFAULT_RENDER_STYLE };
   if (options?.initialStyle) {
-    const m = options.initialStyle.mode;
-    if (m === undefined || m === 'points') style = { ...style, ...options.initialStyle };
+    style = { ...style, ...options.initialStyle };
   }
 
   let disposed = false;
@@ -391,12 +389,6 @@ export const mockCreateRenderer: CreateRenderer = (container, options) => {
     },
     setStyle(patch) {
       if (disposed) return;
-      if (patch.mode === 'ascii' || patch.mode === 'words') {
-        throw new StudioError(
-          'NOT_IMPLEMENTED',
-          `The mock renderer does not implement "${patch.mode}" mode.`,
-        );
-      }
       const next = { ...style, ...patch };
       next.lighting = Math.min(1, Math.max(0, next.lighting));
       next.depthFade = Math.min(1, Math.max(0, next.depthFade));
@@ -483,7 +475,7 @@ export function createFakeRenderer(
   options: { implemented?: boolean; refuseModes?: RenderMode[] } = {},
 ): FakeRenderer {
   const implemented = options.implemented ?? true;
-  const refuseModes: RenderMode[] = options.refuseModes ?? ['ascii', 'words'];
+  const refuseModes: RenderMode[] = options.refuseModes ?? [];
   let style: RenderStyle = { ...DEFAULT_RENDER_STYLE };
   const plucked = new Set<number>();
   const log: string[] = [];

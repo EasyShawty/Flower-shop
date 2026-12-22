@@ -79,7 +79,8 @@ function baseFlowers(b: BouquetParams): FlowerParams[] {
     const cr = r.fork('colour');
     const cv = b.colorVariation;
     const dh = (cr.next() * 2 - 1) * 0.08 * cv;
-    const dl = (cr.next() * 2 - 1) * 0.14 * cv;
+    const dl0 = cr.next() * 2 - 1;
+    const dl = dl0 * (dl0 > 0 ? 0.05 : 0.14) * cv; // deepen freely, lighten only a little
     const ds = (cr.next() * 2 - 1) * 0.1 * cv;
     const f: FlowerParams = { ...b.template, seed: r.fork('seed').int(0, 0x7fffffff) };
     f.colorPrimary = jitterHex(b.template.colorPrimary, dh, dl, ds);

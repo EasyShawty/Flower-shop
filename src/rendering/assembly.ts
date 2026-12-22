@@ -1,20 +1,18 @@
 /**
- * Assembly animation ("nano blocks snap together"), pure: no three.js, no DOM.
- * `assemblyOffset` is mirrored 1:1 in the vertex shader (shaders.ts, same hash and same constants) and is used on the
- * CPU by ASCII mode. Offsets are in MODEL space and are added to a point's final position.
+ * Assembly animation: the flower grows together quietly. Points drift in from close by and fade in: stem, then leaves,
+ * then petals from the centre of each head outward. Pure (no three.js, no DOM). `assemblyOffsetInto` and `assemblyFade`
+ * are mirrored in the vertex shader (same hash, same constants) and used on the CPU by ASCII mode.
  */
+import { MAX_FLOWERS, flowerSlot } from './lod';
+
 export const ASM = {
-  /** Each point flies for this fraction of the total time. */
-  moveFrac: 0.4,
-  /** delay = height * heightDelay + hash * hashDelay (stems rise first, petals last). */
-  heightDelay: 0.45,
-  hashDelay: 0.15,
-  /** Last part of a point's flight: snap pulse and softening from block to dot. */
-  snapFrac: 0.15,
-  minScatter: 0.5,
-  maxScatter: 2.5,
-  pulseSize: 0.35,
-  pulseGlow: 0.25,
+  /** Each point moves for this fraction of the total time. */
+  flight: 0.3,
+  /** Start distance as a fraction of the cloud radius (close by, never a far scatter). */
+  minDrift: 0.04,
+  maxDrift: 0.12,
+  /** Default duration this module is tuned for (ms). */
+  recommendedMs: 3000,
 } as const;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -28,48 +26,60 @@ export function hash24(x: number, y: number): number {
   return (h >>> 8) / 16777216;
 }
 
-export const easeOutExpo = (t: number): number => (t >= 1 ? 1 : t <= 0 ? 0 : 1 - Math.pow(2, -10 * t));
+export const smooth01 = (t: number): number => { const s = clamp01(t); return s * s * (3 - 2 * s); };
 
-export interface AssemblyParams {
-  /** Cloud radius: scatter distances are 0.5-2.5 x this. */
-  radius: number;
-  zmin: number;
-  /** 1 / cloud height. */
-  invHeight: number;
-}
+export interface HeadInfo { headX: number; headY: number; headZ: number; headRadius: number; pivotZ: number; height: number }
 
 /**
- * Writes [ox, oy, oz, local] into `out`. `local` is the point's own flight progress 0..1 (0 = still waiting at the
- * scattered start, 1 = landed). progress >= 1 gives exactly [0, 0, 0, 1].
+ * Start time (0..0.7) of every point, computed once per cloud. Stem 0-0.2 (bottom up), leaves 0.2-0.3, sepals ~0.35,
+ * petals and centre 0.38-0.68 by distance from their own head centre (inside first). Every point lands by progress 1.
  */
-export function assemblyOffsetInto(out: ArrayLike<number> & { [i: number]: number }, index: number, z: number, progress: number, p: AssemblyParams): void {
+export function assemblyDelays(
+  positions: ArrayLike<number>, partIds: ArrayLike<number>, slots: ArrayLike<number>, count: number, heads: ReadonlyArray<HeadInfo>,
+): Float32Array {
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const h = heads[Math.min(MAX_FLOWERS - 1, flowerSlot(slots[i]))];
+    const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+    const part = partIds[i];
+    const up = h && h.height > 0 ? clamp01((z - h.pivotZ) / h.height) : 0;
+    let d: number;
+    if (part === 1) d = 0.2 * up;
+    else if (part === 2) d = 0.2 + 0.1 * up;
+    else {
+      const r = h && h.headRadius > 0 ? clamp01(Math.hypot(x - h.headX, y - h.headY, z - h.headZ) / (1.2 * h.headRadius)) : 0;
+      d = part === 4 ? 0.32 + 0.06 * r : 0.38 + 0.3 * r;
+    }
+    out[i] = Number.isFinite(d) ? d + 0.02 * hash24(i, 4) : 0;
+  }
+  return out;
+}
+
+export interface AssemblyParams {
+  /** Cloud radius: the drift distance scales with it. */
+  radius: number;
+}
+
+/** Writes [ox, oy, oz, local]. local 0 = not started (invisible), 1 = in place. progress >= 1 gives exactly [0,0,0,1]. */
+export function assemblyOffsetInto(out: { [i: number]: number }, index: number, delay: number, progress: number, p: AssemblyParams): void {
   if (!(progress < 1)) { out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1; return; }
-  const delay = clamp01((z - p.zmin) * p.invHeight) * ASM.heightDelay + hash24(index, 4) * ASM.hashDelay;
-  const local = clamp01((progress - delay) / ASM.moveFrac);
-  const remaining = 1 - easeOutExpo(local);
+  const local = clamp01((progress - delay) / ASM.flight);
+  const remain = (1 - local) * (1 - local) * (1 - local); // ease-out cubic
   const cz = hash24(index, 1) * 2 - 1;
   const ph = 2 * Math.PI * hash24(index, 2);
   const rr = Math.sqrt(Math.max(0, 1 - cz * cz));
-  const dist = (ASM.minScatter + (ASM.maxScatter - ASM.minScatter) * hash24(index, 3)) * p.radius * remaining;
+  const dist = (ASM.minDrift + (ASM.maxDrift - ASM.minDrift) * hash24(index, 3)) * p.radius * remain;
   out[0] = rr * Math.cos(ph) * dist;
   out[1] = rr * Math.sin(ph) * dist;
   out[2] = cz * dist;
   out[3] = local;
 }
 
-export function assemblyOffset(index: number, z: number, progress: number, p: AssemblyParams): { x: number; y: number; z: number; local: number } {
+export function assemblyOffset(index: number, delay: number, progress: number, p: AssemblyParams): { x: number; y: number; z: number; local: number } {
   const o = [0, 0, 0, 0];
-  assemblyOffsetInto(o, index, z, progress, p);
+  assemblyOffsetInto(o, index, delay, progress, p);
   return { x: o[0], y: o[1], z: o[2], local: o[3] };
 }
 
-/** Shape and brightness during a point's flight: block 1 = square, 0 = round dot; pulse 0..1 peaks in the snap. */
-export function assemblyShape(local: number): { block: number; pulse: number } {
-  if (!(local < 1)) return { block: 0, pulse: 0 };
-  const u = clamp01((local - (1 - ASM.snapFrac)) / ASM.snapFrac);
-  const s = clamp01((local - (1 - ASM.snapFrac)) / ASM.snapFrac);
-  return { block: 1 - s * s * (3 - 2 * s), pulse: Math.sin(Math.PI * u) };
-}
-
-/** Time bucket for ASCII's scrambled glyphs (80 ms buckets). */
-export const scrambleBucket = (elapsedMs: number): number => Math.floor(elapsedMs / 80);
+/** Opacity of a point at its local progress (the shader dithers with it; ASCII dims with it). */
+export const assemblyFade = (local: number): number => smooth01(local / 0.8);
