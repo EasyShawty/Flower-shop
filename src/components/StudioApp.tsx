@@ -92,6 +92,7 @@ export function StudioApp(props: { deps: StudioDeps }) {
 
   return (
     <div
+      data-mode={studio.style.mode}
       className={`studio-root${uiHidden ? ' is-ui-hidden' : ''}${collapsed ? ' is-panel-collapsed' : ''}${
         drawerOpen ? ' is-drawer-open' : ''
       }`}

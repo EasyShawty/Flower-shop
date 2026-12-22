@@ -32,3 +32,9 @@ describe('full-screen stage with a slim overlay panel (CSS text)', () => {
     expect(css).toMatch(/max-height: 54vh; max-height: 54dvh;/);
   });
 });
+
+describe('the typeface follows the render mode (CSS text)', () => {
+  it.each([['points', 'Quicksand'], ['ascii', 'Sono'], ['words', 'Gaegu']])('%s uses %s', (mode, font) => {
+    expect(css).toMatch(new RegExp(`\\.studio-root\\[data-mode="${mode}"\\] \\{ --font: "${font}"`));
+  });
+});

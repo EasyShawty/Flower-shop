@@ -5,14 +5,18 @@
  */
 export const STUDIO_CSS = `
 .studio-root {
-  --ink: #f3eaf0; --muted: #b3a9bd; --line: rgba(243, 234, 240, 0.12); --soft: rgba(243, 234, 240, 0.06);
-  --glass: rgba(21, 18, 31, 0.72); --solid: #191624; --leaf: #7ccfa9; --ring: #ffd1de;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --ink: #fff0f6; --muted: #cdbfd6; --line: rgba(243, 234, 240, 0.12); --soft: rgba(243, 234, 240, 0.06);
+  --glass: rgba(46, 34, 58, 0.74); --solid: #2c2239; --leaf: #7ccfa9; --ring: #ffd1de;
+  --font: "Quicksand", "Nunito", ui-rounded, system-ui, sans-serif;
   --panel-w: 272px;
   position: relative; width: 100%; height: 100vh; height: 100dvh; overflow: hidden;
   background: #080910; color: var(--ink);
-  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 500 13px/1.5 var(--font);
 }
+/* The typeface follows the render mode: round dots, soft typewriter, handwriting. */
+.studio-root[data-mode="points"] { --font: "Quicksand", "Nunito", ui-rounded, system-ui, sans-serif; }
+.studio-root[data-mode="ascii"] { --font: "Sono", ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.studio-root[data-mode="words"] { --font: "Gaegu", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 15px; font-weight: 700; }
 .studio-root *, .studio-root *::before, .studio-root *::after { box-sizing: border-box; }
 .studio-root :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .studio-viewer { position: absolute; inset: 0; }
@@ -34,7 +38,7 @@ export const STUDIO_CSS = `
   display: flex; align-items: center; gap: 8px;
 }
 .studio-root.is-panel-collapsed .studio-corner { right: 72px; }
-.studio-help-btn { min-width: 34px; border-radius: 50%; font-family: var(--serif); font-size: 16px; background: var(--glass); }
+.studio-help-btn { min-width: 34px; border-radius: 50%; font-family: var(--font); font-size: 16px; background: var(--glass); }
 .studio-drawer-toggle {
   display: none; min-height: 36px; padding: 0 16px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--glass); color: inherit; font: inherit; cursor: pointer;
@@ -69,7 +73,7 @@ export const STUDIO_CSS = `
   padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--solid);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
-.studio-help h2 { margin: 0 0 10px; font: 400 20px/1.2 var(--serif); }
+.studio-help h2 { margin: 0 0 10px; font: 700 20px/1.2 var(--font); }
 .studio-help ol { margin: 0 0 16px; padding-left: 20px; }
 .studio-help li { margin: 0 0 8px; }
 
@@ -78,7 +82,7 @@ export const STUDIO_CSS = `
   position: absolute; top: 12px; right: 12px; z-index: 4;
   width: var(--panel-w); max-height: calc(100% - 24px);
   overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; overscroll-behavior: contain;
-  padding: 14px 16px; border-radius: 20px; border: 1px solid var(--line);
+  padding: 14px 16px; border-radius: 28px; border: 1px solid var(--line);
   background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35); scrollbar-width: thin; scrollbar-color: var(--line) transparent;
 }
@@ -88,9 +92,9 @@ export const STUDIO_CSS = `
   --accent: color-mix(in srgb, var(--petal, #f08ba6) 68%, #ffffff);
 }
 .ctl-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
-.studio-panel .ctl-header h2 { margin: 0; font: 400 21px/1.2 var(--serif); }
+.studio-panel .ctl-header h2 { margin: 0; font: 700 21px/1.2 var(--font); }
 .ctl-section { margin: 18px 0 0; }
-.studio-panel h3 { margin: 0 0 8px; font: 400 15px/1.3 var(--serif); color: var(--muted); }
+.studio-panel h3 { margin: 0 0 8px; font: 700 15px/1.3 var(--font); color: var(--muted); }
 .ctl-body > .ctl-section:first-child { margin-top: 0; }
 .ctl-body > .ctl-btn { display: block; width: 100%; margin-top: 6px; }
 .ctl-field { margin: 0 0 12px; }
@@ -161,7 +165,7 @@ export const STUDIO_CSS = `
 .ctl-field input[type="color"] { width: 44px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; }
 .ctl-field input[type="text"], .ctl-field select, .ctl-textarea, .ctl-words textarea, .studio-panel textarea {
   display: block; width: 100%; min-width: 0; min-height: 34px; margin-top: 4px; padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 10px; background: rgba(8, 9, 16, 0.6); color: inherit; font: inherit;
+  border: 1px solid var(--line); border-radius: 16px; background: rgba(20, 14, 28, 0.55); color: inherit; font: inherit;
 }
 .ctl-seed { margin-top: 4px; }
 .ctl-seed input[type="text"] { flex: 1 1 auto; margin-top: 0; }
@@ -178,7 +182,7 @@ export const STUDIO_CSS = `
 .ctl-fold { border-top: 1px solid var(--line); }
 .ctl-fold summary {
   display: flex; align-items: center; justify-content: space-between; min-height: 36px;
-  list-style: none; cursor: pointer; font: 400 15px/1.3 var(--serif);
+  list-style: none; cursor: pointer; font: 700 15px/1.3 var(--font);
 }
 .ctl-fold summary::-webkit-details-marker { display: none; }
 .ctl-fold summary::after { content: "+"; color: var(--muted); font: 16px/1 system-ui, sans-serif; }
@@ -191,6 +195,11 @@ export const STUDIO_CSS = `
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--solid); border: 1px solid var(--line);
 }
+
+/* one door to every detailed option */
+.ctl-more { margin-top: 18px; border: 0; }
+.ctl-more > summary { justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--soft); }
+.ctl-more > .ctl-fold-body > .ctl-fold:first-child { border-top: 0; }
 
 /* "UI" button shown while everything is hidden */
 .studio-show-ui {

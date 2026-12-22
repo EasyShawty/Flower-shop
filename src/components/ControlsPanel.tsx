@@ -1,6 +1,6 @@
 /**
  * Controls panel (ART 4). Shown first: examples, flower type, colour, render mode.
- * Everything else is in collapsed sections; reset (with undo) sits at the bottom.
+ * Everything else is behind "More options"; reset (with undo) sits at the bottom.
  * Everything goes through the StudioController (setRequest / updateStyle / resetCamera / reportError).
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -128,7 +128,7 @@ export function ControlsPanel(props: {
     // --petal tints the panel's accents with the current flower colour.
     <div className="ctl-root" style={{ '--petal': flower.colorPrimary } as CSSProperties}>
       <div className="ctl-header">
-        <h2>Flower studio</h2>
+        <h2>🌸 Flower studio</h2>
         {onToggleCollapse && (
           <button
             type="button"
@@ -145,9 +145,9 @@ export function ControlsPanel(props: {
 
       <div className="ctl-body">
         <ExamplesGallery geometry={geometry} onApply={applyRequest} onApplyStyle={studio.updateStyle} />
-        <ButtonField label="Randomize" onClick={randomize} />
+        <ButtonField label="Surprise me ✨" onClick={randomize} />
 
-        <Section title="Flower">
+        <Section title="Pick a flower">
           <FlowerTypeControl
             flower={flower}
             lilyEnabled={lilyEnabled}
@@ -165,7 +165,7 @@ export function ControlsPanel(props: {
           />
         </Section>
 
-        <Section title="Colour">
+        <Section title="Pick a colour">
           <PresetSwatches
             flower={flower}
             onPick={(p: ColourPreset) => editFlower((f) => applyPreset(f, p))}
@@ -180,56 +180,61 @@ export function ControlsPanel(props: {
           />
         </Section>
 
-        <Section title="Render">
+        <Section title="Drawn with">
           <RenderModeControl style={studio.style} updateStyle={studio.updateStyle} />
         </Section>
 
         {overBudget && <PointEstimate count={studio.estimatedPoints} />}
 
-        <div className="ctl-folds">
-          <Fold title="Describe it in words">
-            <PromptBar
-              interpreter={interpreter}
-              estimatePointCount={(r: GenerationRequest) => geometry.estimatePointCount(r)}
-              onApply={applyRequest}
-              onApplyStyle={studio.updateStyle}
-            />
-          </Fold>
-          <Fold title="Shape">
-            <FlowerShapeControls
-              flower={flower}
-              seed={seed}
-              edit={editFlower}
-              onSeed={setSeed}
-              onRandomiseSeed={() => setSeed(Math.floor(Math.random() * (SEED_MAX + 1)))}
-            />
-            <PointEstimate count={studio.estimatedPoints} />
-          </Fold>
-          {request.type === 'bouquet' && (
-            <Fold title="Bouquet">
-              <BouquetPanel bouquet={request.bouquet} onChange={editBouquet} />
+        <div className="ctl-folds ctl-more-wrap">
+          <details className="ctl-fold ctl-more">
+            <summary>More options</summary>
+            <div className="ctl-fold-body">
+                    <Fold title="Describe it in words">
+              <PromptBar
+                interpreter={interpreter}
+                estimatePointCount={(r: GenerationRequest) => geometry.estimatePointCount(r)}
+                onApply={applyRequest}
+                onApplyStyle={studio.updateStyle}
+              />
             </Fold>
-          )}
-          <Fold title="Custom colours">
-            <FlowerColourControls flower={flower} edit={editFlower} />
-          </Fold>
-          <Fold title="Look and motion">
-            <RenderPanel
-              style={studio.style}
-              updateStyle={studio.updateStyle}
-              resetCamera={studio.resetCamera}
-              stats={studio.stats}
-              renderer={studio.renderer}
-              reportError={studio.reportError}
-            />
-          </Fold>
-          <Fold title="Save and share">
-            <ExportPanel renderer={studio.renderer} reportError={studio.reportError} />
-            <ShareLink request={studio.request} style={studio.style} />
-          </Fold>
-          <Fold title="Photo to flower (coming soon)">
-            <UploadCard />
-          </Fold>
+            <Fold title="Shape">
+              <FlowerShapeControls
+                flower={flower}
+                seed={seed}
+                edit={editFlower}
+                onSeed={setSeed}
+                onRandomiseSeed={() => setSeed(Math.floor(Math.random() * (SEED_MAX + 1)))}
+              />
+              <PointEstimate count={studio.estimatedPoints} />
+            </Fold>
+            {request.type === 'bouquet' && (
+              <Fold title="Bouquet">
+                <BouquetPanel bouquet={request.bouquet} onChange={editBouquet} />
+              </Fold>
+            )}
+            <Fold title="Custom colours">
+              <FlowerColourControls flower={flower} edit={editFlower} />
+            </Fold>
+            <Fold title="Look and motion">
+              <RenderPanel
+                style={studio.style}
+                updateStyle={studio.updateStyle}
+                resetCamera={studio.resetCamera}
+                stats={studio.stats}
+                renderer={studio.renderer}
+                reportError={studio.reportError}
+              />
+            </Fold>
+            <Fold title="Save and share">
+              <ExportPanel renderer={studio.renderer} reportError={studio.reportError} />
+              <ShareLink request={studio.request} style={studio.style} />
+            </Fold>
+            <Fold title="Photo to flower (coming soon)">
+              <UploadCard />
+            </Fold>
+            </div>
+          </details>
         </div>
 
         <div className="ctl-footer">
