@@ -13,7 +13,7 @@ import type {
 } from '../contracts/types';
 import { LIMITS } from '../contracts/types';
 import { REQUEST_TYPE_OPTIONS, SEED_MAX, UNDO_TOAST_MS } from '../controls/constants';
-import { BouquetPanel } from '../controls/BouquetPanel';
+import { BouquetPanel, WrapPanel } from '../controls/BouquetPanel';
 import { ExamplesGallery } from '../controls/ExamplesGallery';
 import { ExportPanel } from '../controls/ExportPanel';
 import {
@@ -183,6 +183,10 @@ export function ControlsPanel(props: {
         <Section title="Drawn with">
           <RenderModeControl style={studio.style} updateStyle={studio.updateStyle} />
         </Section>
+
+        {request.type === 'bouquet' && request.bouquet.count > 4 && studio.style.mode !== 'words' && (
+          <WrapPanel bouquet={request.bouquet} onChange={editBouquet} />
+        )}
 
         {overBudget && <PointEstimate count={studio.estimatedPoints} />}
 

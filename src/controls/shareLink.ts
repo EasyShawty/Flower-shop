@@ -5,6 +5,7 @@
  * values are clamped to PARAM_RANGES, and anything over 4 KB is ignored.
  */
 import {
+  DEFAULT_RENDER_STYLE,
   PARAM_RANGES,
   type FlowerKind,
   type FlowerParams,
@@ -14,14 +15,14 @@ import {
   type RenderStyle,
 } from '../contracts/types';
 import { clampFlower, snap } from '../ai/clamp';
-import { ASCII_CELL_RANGE, RENDER_RANGES } from './constants';
+import { ASCII_CELL_RANGE, RENDER_RANGES, WORD_LIMITS } from './constants';
 
 export const SHARE_VERSION = 1;
 export const SHARE_MAX_HASH_CHARS = 4096;
 
 export const SHARE_STYLE_KEYS = [
   'mode', 'background', 'pointSize', 'lighting', 'depthFade', 'asciiCellPx', 'asciiColor',
-  'quality', 'physics', 'assembly', 'autoRotate',
+  'quality', 'physics', 'assembly', 'autoRotate', 'loadStyle', 'words',
 ] as const;
 export type ShareStyle = Partial<Pick<RenderStyle, (typeof SHARE_STYLE_KEYS)[number]>>;
 
@@ -82,12 +83,15 @@ export function encodeShare(state: { request: GenerationRequest; style: ShareSty
           b: {
             seed: r.bouquet.seed, count: r.bouquet.count, spread: r.bouquet.spread,
             heightVariation: r.bouquet.heightVariation, colorVariation: r.bouquet.colorVariation,
+            wrap: r.bouquet.wrap, wrapColor: r.bouquet.wrapColor, ribbonColor: r.bouquet.ribbonColor,
             template: flowerOut(r.bouquet.template),
           },
         };
   const style: Record<string, unknown> = {};
   for (const k of SHARE_STYLE_KEYS) {
     const v = state.style[k];
+    // The default word list is left out to keep links short.
+    if (k === 'words' && String(v) === String(DEFAULT_RENDER_STYLE.words)) continue;
     if (v !== undefined) style[k] = typeof v === 'string' && v.startsWith('#') ? v.toLowerCase() : v;
   }
   return toBase64Url(JSON.stringify({ v: SHARE_VERSION, r: request, s: style }));
@@ -145,6 +149,16 @@ function styleIn(raw: unknown): ShareStyle {
   if (typeof o.physics === 'boolean') s.physics = o.physics;
   if (typeof o.assembly === 'boolean') s.assembly = o.assembly;
   if (typeof o.autoRotate === 'boolean') s.autoRotate = o.autoRotate;
+  if (o.loadStyle === 'parts' || o.loadStyle === 'rise' || o.loadStyle === 'swirl' || o.loadStyle === 'bloom') {
+    s.loadStyle = o.loadStyle;
+  }
+  if (Array.isArray(o.words)) {
+    const words = o.words
+      .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+      .slice(0, WORD_LIMITS.maxWords)
+      .map((w) => Array.from(w.trim()).slice(0, WORD_LIMITS.maxWordLength).join(''));
+    if (words.length > 0) s.words = words;
+  }
   return s;
 }
 
@@ -174,6 +188,14 @@ export function decodeShare(encoded: string, d: ShareDefaults): SharedState | nu
           template: flowerIn(b.template, base.template.kind, d),
         },
       };
+      // Missing ones stay missing (identical round trip).
+      if (b.wrap === 'paper' || b.wrap === 'none') request.bouquet.wrap = b.wrap;
+      else delete request.bouquet.wrap;
+      for (const k of ['wrapColor', 'ribbonColor'] as const) {
+        const v = b[k];
+        if (isHex(v)) request.bouquet[k] = v.toLowerCase();
+        else delete request.bouquet[k];
+      }
     } else {
       return null;
     }

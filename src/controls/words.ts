@@ -1,4 +1,5 @@
 /** Word list editor logic for Words mode: comma or line separated, trimmed, limited. */
+import type { GenerationRequest, RenderMode } from '../contracts/types';
 import { WORD_LIMITS } from './constants';
 
 export interface WordListResult {
@@ -33,3 +34,15 @@ export function parseWordList(text: string): WordListResult {
 }
 
 export const formatWordList = (words: readonly string[]): string => words.join(', ');
+
+/** The user's own sentence as the word list: split at spaces, order kept. */
+export const parseSentence = (text: string): WordListResult => parseWordList(text.split(/\s+/).join('\n'));
+
+/** More flowers than this make the letters merge in Words mode. */
+export const WORDS_MAX_FLOWERS = 2;
+
+/** What is actually drawn. The user's own request is not changed, so leaving Words mode brings it back. */
+export function limitForMode(request: GenerationRequest, mode: RenderMode): GenerationRequest {
+  if (mode !== 'words' || request.type !== 'bouquet' || request.bouquet.count <= WORDS_MAX_FLOWERS) return request;
+  return { type: 'bouquet', bouquet: { ...request.bouquet, count: WORDS_MAX_FLOWERS } };
+}

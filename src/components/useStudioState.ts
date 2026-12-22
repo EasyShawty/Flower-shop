@@ -29,6 +29,7 @@ import {
   type StudioRenderer,
 } from '../contracts/types';
 import { applyStyleToRenderer } from '../controls/styleApply';
+import { limitForMode } from '../controls/words';
 
 /** Wait this long after the last change before regenerating. */
 export const REGENERATE_DEBOUNCE_MS = 200;
@@ -115,7 +116,7 @@ export function useStudioState(deps: StudioDeps, initial?: StudioInitial): Studi
         if (!res.ok) setError(toMessage(res.error, 'style')); // refused: the mode stays as it is
       }
       setRenderer(r);
-      setStyle({ ...r.getStyle() });
+      setStyle({ ...r.getStyle(), loadStyle: styleRef.current.loadStyle });
     } catch (e) {
       unsubscribe?.();
       r?.dispose();
@@ -130,6 +131,9 @@ export function useStudioState(deps: StudioDeps, initial?: StudioInitial): Studi
     };
   }, [createRenderer]);
 
+  // Words mode draws fewer flowers. Same object as `request` when nothing is cut.
+  const shown = useMemo(() => limitForMode(request, style.mode), [request, style.mode]);
+
   // Debounced regeneration. The first cloud for a new renderer is not delayed.
   useEffect(() => {
     if (!renderer) return;
@@ -142,10 +146,10 @@ export function useStudioState(deps: StudioDeps, initial?: StudioInitial): Studi
       // Let the busy state paint before the synchronous generate() call.
       paintTimer = window.setTimeout(() => {
         const job: Promise<PointCloud> = geometry.generateAsync
-          ? geometry.generateAsync(request)
+          ? geometry.generateAsync(shown)
           : new Promise<PointCloud>((resolve, reject) => {
               try {
-                resolve(geometry.generate(request));
+                resolve(geometry.generate(shown));
               } catch (e) {
                 reject(e);
               }
@@ -178,15 +182,15 @@ export function useStudioState(deps: StudioDeps, initial?: StudioInitial): Studi
       window.clearTimeout(debounceTimer);
       window.clearTimeout(paintTimer);
     };
-  }, [renderer, request, geometry]);
+  }, [renderer, shown, geometry]);
 
   const estimatedPoints = useMemo(() => {
     try {
-      return geometry.estimatePointCount(request);
+      return geometry.estimatePointCount(shown);
     } catch {
       return 0;
     }
-  }, [geometry, request]);
+  }, [geometry, shown]);
 
   const updateStyle = useCallback(
     (patch: Partial<RenderStyle>) => {
@@ -196,7 +200,8 @@ export function useStudioState(deps: StudioDeps, initial?: StudioInitial): Studi
       }
       const res = applyStyleToRenderer(renderer, patch);
       if (res.ok) {
-        setStyle(res.style);
+        // The renderer may not keep loadStyle yet, so the UI holds on to it.
+        setStyle((prev) => ({ ...res.style, loadStyle: patch.loadStyle ?? prev.loadStyle }));
         setError((prev) => (prev?.source === 'style' ? null : prev));
       } else {
         setError(toMessage(res.error, 'style'));

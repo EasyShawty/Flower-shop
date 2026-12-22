@@ -1,7 +1,7 @@
 /** Render settings. Changes go straight to the renderer through updateStyle. */
 import { useState } from 'react';
 import type { RenderMode, RenderQuality, RenderStats, RenderStyle, StudioRenderer } from '../contracts/types';
-import { QUALITY_OPTIONS, RENDER_MODE_OPTIONS, RENDER_RANGES } from './constants';
+import { QUALITY_OPTIONS, RENDER_MODE_OPTIONS, RENDER_RANGES, LOAD_STYLE_OPTIONS } from './constants';
 import { ButtonField, CheckField, ColorField, RadioGroup, Section, SelectField, SliderField } from './fields';
 import { autoQualityLabel } from './quality';
 import { WordsPanel } from './WordsPanel';
@@ -54,6 +54,15 @@ export function RenderPanel(props: {
 
   return (
     <Section title="Render">
+      <RadioGroup<NonNullable<RenderStyle['loadStyle']>>
+        legend="Loading style"
+        value={props.style.loadStyle ?? 'parts'}
+        options={LOAD_STYLE_OPTIONS}
+        onChange={(loadStyle) => {
+          props.updateStyle({ loadStyle });
+          props.renderer?.playAssembly();
+        }}
+      />
       <SelectField<RenderQuality>
         label="Quality"
         value={s.quality}

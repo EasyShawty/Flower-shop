@@ -65,13 +65,13 @@ describe('share link round trip', () => {
     }
   });
 
-  it('only the listed render settings are shared (no camera, no word list, no rotation speed)', () => {
+  it('only the listed render settings are shared (no camera, no rotation speed)', () => {
     const full = { ...DEFAULT_RENDER_STYLE, autoRotateSpeed: 0.5, assemblyMs: 2000, words: ['x'], asciiRamp: '.#' };
-    const out = decodeShare(encodeShare({ request: { type: 'flower', flower: rose() }, style: full }), defaults)!;
+    const out = decodeShare(encodeShare({ request: { type: 'flower', flower: rose() }, style: { ...full, loadStyle: 'bloom' } }), defaults)!;
     for (const k of Object.keys(out.style)) expect(SHARE_STYLE_KEYS as readonly string[]).toContain(k);
     expect(Object.keys(out.style).sort()).toEqual([...SHARE_STYLE_KEYS].sort());
     const text = fromB64(encodeShare({ request: { type: 'flower', flower: rose() }, style: full }));
-    expect(text).not.toMatch(/camera|autoRotateSpeed|words|asciiRamp/);
+    expect(text).not.toMatch(/camera|autoRotateSpeed|asciiRamp/);
   });
 
   it('works from a sub-path: origin + pathname, then #s=', () => {

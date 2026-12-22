@@ -73,3 +73,10 @@ export const WORD_RANGES = {
   wordSize: { min: 0.005, max: 1, step: 0.005 },
   wordDensity: { min: 0, max: 1, step: 0.01 },
 } as const;
+
+export const LOAD_STYLE_OPTIONS = [
+  { value: 'parts', label: 'Parts' },
+  { value: 'rise', label: 'Rise' },
+  { value: 'swirl', label: 'Swirl' },
+  { value: 'bloom', label: 'Bloom' },
+] as const;

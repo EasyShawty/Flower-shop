@@ -26,7 +26,7 @@ export function makeResetPlan(
       ? { type: 'flower', flower: g.defaultFlowerParams(current.request.flower.kind) }
       : { type: 'bouquet', bouquet: g.defaultBouquetParams() };
   return {
-    next: { request, style: { ...DEFAULT_RENDER_STYLE } },
+    next: { request, style: { ...DEFAULT_RENDER_STYLE, loadStyle: 'parts' } },
     undo: { request: current.request, style: { ...current.style } },
   };
 }

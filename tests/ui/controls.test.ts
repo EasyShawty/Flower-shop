@@ -107,7 +107,7 @@ describe('reset to defaults', () => {
     const style = { ...DEFAULT_RENDER_STYLE, background: '#ffffff', pointSize: 0.09, autoRotate: false };
     const plan = makeResetPlan({ request: edited, style }, mockGeometry);
     expect(plan.next.request).toEqual({ type: 'flower', flower: mockGeometry.defaultFlowerParams('rose') });
-    expect(plan.next.style).toEqual(DEFAULT_RENDER_STYLE);
+    expect(plan.next.style).toEqual({ ...DEFAULT_RENDER_STYLE, loadStyle: 'parts' });
     expect(plan.undo.request).toEqual(edited);
     expect(plan.undo.style).toEqual(style);
   });
