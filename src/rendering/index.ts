@@ -591,7 +591,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   /** Build or refresh the word instances when words mode is active; only then is any work done. */
   function syncWords(): void {
     const on = style.mode === 'words';
-    material.uniforms.uDots.value = on ? 1 : 0;
+    material.uniforms.uDots.value = 0;
+    material.visible = !on; // words mode draws words only, no dots
     if (wordsObj) wordsObj.visible = on;
     if (!on || !cloudRef || !src || !points) return;
     buildAtlas();
@@ -1123,7 +1124,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       hiddenGroups[groupId] = 1;
       setGroupState(groupId, 1);
       const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
-      const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius }));
+      const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius, top: (r.rest as { top?: number }).top }));
       for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04 }); // keep clear of stems
       pluckedR.push({ groupId, idx, stats, rest: settleRest(pref, stats, taken), at: 0, t0: performance.now(), done: false });
       clearHover();
