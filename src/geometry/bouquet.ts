@@ -12,13 +12,16 @@
  *    dome radius R is the smallest one for which every pair has  dist >= K * (r_i + r_j).
  *    `spread` and `heightVariation` change the shape but can never break that rule.
  *  - Large bouquets scale heads down (up to 22% at 25 flowers) and use long stems.
+ *  - 2 to 4 flowers are a hand-held posy instead: a narrow dome, evenly spaced around, and no tie point.
+ *    Each stem passes the grip at its own spot, offset sideways by the same turn, so the stems
+ *    spiral past each other (as in a florist's hand-tie) and never meet.
  *  - Leaves only on the upper stem, fewer, ~75% size, pointing outward; stems are slimmer (x0.6) and get
  *    a smaller point share; the freed budget goes to the petals.
  */
 import { LIMITS, StudioError, type BouquetParams, type FlowerParams, type PointCloud } from '../contracts/types';
 import { createRng } from '../utils/rng';
 import { mergePointClouds, transformPointCloud } from '../utils/pointcloud';
-import { GOLDEN, TAU, clamp, cross, lerp, parseHex, smoothstep, type RGB, type Vec3 } from './math';
+import { GOLDEN, TAU, clamp, cross, lerp, normalize, parseHex, smoothstep, type RGB, type Vec3 } from './math';
 import { petalCfg } from './petal';
 import { planFlower, type Plan, type PlanOptions } from './plan';
 import { generateRose } from './rose';
@@ -99,6 +102,10 @@ const RADIUS_SLACK = 1.03;
 /** Required centre distance as a multiple of (r_i + r_j). */
 const SPACING_K = 1.08;
 
+/** Distance of each stem from the bouquet axis where the hand holds a 2-4 flower bouquet. */
+const GRIP_RADIUS = 0.12;
+const isHandHeld = (n: number): boolean => n >= 2 && n <= 4;
+
 /**
  * 95th percentile of the 3D distance of petal points from the head centre, for size 1.
  * Uses the same petal surfaces and the same (s,u) distribution as the real sampling, but no rng.
@@ -170,7 +177,8 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
   const root = createRng(b.seed);
   const beta0 = root.fork('layout').range(0, TAU);
   const headScale = 1 - 0.22 * smoothstep(8, 25, n);
-  const thetaMax = lerp(0.65, 1.2, b.spread);
+  const hand = isHandHeld(n);
+  const thetaMax = hand ? lerp(0.35, 0.6, b.spread) : lerp(0.65, 1.2, b.spread);
   const hv = b.heightVariation;
   const nLeaves = n > 10 ? Math.min(3, b.template.leafCount) : b.template.leafCount;
 
@@ -189,8 +197,9 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
     infos.push(info);
     radii.push(size * info.radiusUnit);
     const ring = n > 1 ? Math.sqrt((i + 0.5) / n) : 0;
-    const theta = thetaMax * ring;
-    const beta = beta0 + i * GOLDEN + 0.2 * (lr.next() - 0.5);
+    // hand-held: all heads near the rim of a narrow dome, alternating a little in height
+    const theta = thetaMax * (hand ? (i % 2 ? 1 : 0.8) : ring);
+    const beta = beta0 + i * (hand ? TAU / n : GOLDEN) + 0.2 * (lr.next() - 0.5);
     thetas.push(theta);
     betas.push(beta);
     // heightVariation staggers heads along the dome (centre pushed out, plus jitter)
@@ -224,8 +233,14 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
   for (let i = 0; i < n; i++) {
     const Rh = R * fs[i];
     headDist.push(Rh);
-    const Lb = 0.15 * Rh + 0.2; // cut end below the tie
-    const stemLen = Lb + Rh - infos[i].centreZ * sizes[i]; // base -> stem top (head centre is CENTRE_Z*size above it)
+    // where the stem passes the grip: the tie itself, or (hand-held) a spot beside it
+    const rg = hand ? GRIP_RADIUS * b.template.size : 0;
+    const g: Vec3 = [-rg * Math.sin(betas[i]), rg * Math.cos(betas[i]), 0];
+    const toHead: Vec3 = [Rh * dirs[i][0] - g[0], Rh * dirs[i][1] - g[1], Rh * dirs[i][2] - g[2]];
+    const reach = Math.hypot(...toHead);
+    const d: Vec3 = hand ? [toHead[0] / reach, toHead[1] / reach, toHead[2] / reach] : dirs[i];
+    const Lb = hand ? 0.25 * Rh + 0.3 : 0.15 * Rh + 0.2; // cut end below the grip
+    const stemLen = Lb + (hand ? reach : Rh) - infos[i].centreZ * sizes[i]; // base -> stem top (head centre is CENTRE_Z*size above it)
     flowers.push({
       ...base[i],
       size: sizes[i],
@@ -233,11 +248,14 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
       stemBend: 0,
       leafCount: nLeaves,
     });
-    const d = dirs[i];
     const ca = Math.cos(thetas[i]);
     const sa = Math.sin(thetas[i]);
-    const x: Vec3 = [ca * Math.cos(betas[i]), ca * Math.sin(betas[i]), -sa];
-    poses.push({ d, x, base: [-d[0] * Lb, -d[1] * Lb, -d[2] * Lb] });
+    let x: Vec3 = [ca * Math.cos(betas[i]), ca * Math.sin(betas[i]), -sa];
+    if (hand) {
+      const k = x[0] * d[0] + x[1] * d[1] + x[2] * d[2];
+      x = normalize([x[0] - k * d[0], x[1] - k * d[1], x[2] - k * d[2]]);
+    }
+    poses.push({ d, x, base: [g[0] - d[0] * Lb, g[1] - d[1] * Lb, g[2] - d[2] * Lb] });
   }
   return { flowers, poses, opts, headR: radii, headDist, domeRadius: R };
 }

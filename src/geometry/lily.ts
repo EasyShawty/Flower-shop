@@ -31,6 +31,7 @@ import { leafSpecs, type LeafSpec } from './leaf';
 import { leafPalette, petalPalette, stemPalette } from './palette';
 import { createSurface, gridFor, orientFlip, sampleSurface, type SurfaceCfg, type SurfaceFn } from './surface';
 import { makeStem, sampleTube } from './stem';
+import { surfaceIndex } from './collide';
 import type { GridPlan, LeafPlan, Plan, PlanOptions } from './plan';
 
 export const LILY_TEPALS = 6;
@@ -162,81 +163,167 @@ const fdTangent = (pos: (t: number) => Vec3): ((t: number) => Vec3) => (t) => {
   return Math.hypot(d[0], d[1], d[2]) < 1e-9 ? [0, 0, 1] : normalize(d);
 };
 
-function buildCentre(p: FlowerParams, n: number, rng: Rng): PointCloud {
-  const cnt = centreCounts(n);
-  const w = new PointWriter(cnt.total);
-  w.part = PartId.Centre;
+export interface CentreTube {
+  group: number;
+  pos: (t: number) => Vec3;
+  radius: (t: number) => number;
+}
+
+/** The exact tepal surfaces that are drawn (same phases as the sampling). Head-local. */
+export function lilyTepalSurfaces(p: FlowerParams, cfgs?: SurfaceCfg[]) {
+  const root = createRng(p.seed);
+  const phi0 = root.fork('head').range(0, TAU);
+  const trng = root.fork('tepals');
+  return Array.from({ length: LILY_TEPALS }, (_, k) => {
+    const r = trng.fork(`tepal-${k}`);
+    const phases = [r.range(0, TAU), r.range(0, TAU), r.range(0, TAU), r.range(0, TAU), r.range(0, TAU)];
+    return createSurface(cfgs?.[k] ?? tepalCfg(k, p.openness, p.petalCurl, phi0), phases);
+  });
+}
+
+/** Shape of the pistil (index 0) or of stamen k (index k+1): multipliers on the natural pose. */
+export interface CentreFit {
+  spread: number;
+  length: number;
+  /** Extra azimuth, radians. */
+  turn: number;
+  /** Distance of the filament base from the axis (default: inside the tepal attachment). */
+  root?: number;
+}
+const NATURAL: CentreFit = { spread: 1, length: 1, turn: 0 };
+/** The layout measures the centre with this wider root, so bouquet spacing stays exactly as before. */
+const LAYOUT_ROOT = 0.035;
+
+/**
+ * Centre lines and radii of the pistil and stamens, head-local. Entry 0 is the pistil,
+ * then filament k at 1 + 2k and its anther at 2 + 2k (the same numbers as the groupIds).
+ */
+export function lilyCentreTubes(p: FlowerParams, rng: Rng, fit: readonly CentreFit[] = []): CentreTube[] {
   const o = clamp(p.openness, 0, 1);
-  const anther = parseHex(p.colorCentre) as RGB;
-  const rust = mixRgb(scaleRgb(anther, 0.8), [0.55, 0.26, 0.1], 0.55);
-  const cr = rng.fork('layout');
-  const az = cr.range(0, TAU);
+  const az = rng.fork('layout').range(0, TAU);
   const Lp = lerp(0.4, 0.85, o); // shorter in the bud so nothing pokes through the tepals
+  const tubes: CentreTube[] = [];
 
   // Pistil: slim curved tube with a three-lobed (here: thickened) stigma on top.
-  const lean = 0.04 + 0.14 * o;
-  const pistilPos = (t: number): Vec3 => [lean * Math.cos(az) * t * t, lean * Math.sin(az) * t * t, Lp * t - 0.04 * t * t];
-  w.group = 0;
-  sampleTube(
-    w,
-    {
-      pos: pistilPos,
-      tan: fdTangent(pistilPos),
-      radius: (t) => 0.014 + 0.022 * smoothstep(0.9, 1, t) - 0.003 * t,
-      ref: [0, 1, 0.2],
-    },
-    cnt.pistil.nt,
-    cnt.pistil.nth,
-    rng.fork('pistil'),
-    (t) => (t > 0.92 ? mixRgb([0.85, 0.9, 0.5], [0.95, 0.85, 0.4], (t - 0.92) / 0.08) : mixRgb([0.9, 0.95, 0.78], [0.8, 0.9, 0.6], t)),
-  );
+  const pf = fit[0] ?? NATURAL;
+  const lean = (0.04 + 0.14 * o) * pf.spread;
+  const pa = az + pf.turn;
+  const pl = Lp * pf.length;
+  tubes.push({
+    group: 0,
+    pos: (t) => [lean * Math.cos(pa) * t * t, lean * Math.sin(pa) * t * t, pl * t - 0.04 * pf.length * t * t],
+    radius: (t) => 0.014 + 0.022 * smoothstep(0.9, 1, t) - 0.003 * t,
+  });
 
   // Stamens: a curving filament with a swinging anther (a small bulging tube) at the end.
   const Rf = lerp(0.015, 0.5, o);
   const F = 1.05 * Lp;
   for (let k = 0; k < 6; k++) {
     const sr = rng.fork(`stamen-${k}`);
-    const a = az + Math.PI / 6 + (k * TAU) / 6 + sr.range(-0.08, 0.08);
+    const f = fit[k + 1] ?? NATURAL;
+    const a = az + Math.PI / 6 + (k * TAU) / 6 + sr.range(-0.08, 0.08) + f.turn;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const fl = F * (1 + sr.range(-0.05, 0.05));
+    const fl = F * (1 + sr.range(-0.05, 0.05)) * f.length;
     const filPos = (t: number): Vec3 => {
-      const rad = 0.035 + Rf * Math.pow(t, 1.1);
+      const rad = (f.root ?? 0.012) + Rf * f.spread * Math.pow(t, 1.1);
       return [rad * ca, rad * sa, 0.03 + fl * (t - 0.45 * t * t)]; // arches outward, the tip bends down a little
     };
-    const filTan = fdTangent(filPos);
-    w.group = 1 + 2 * k;
-    sampleTube(
-      w,
-      { pos: filPos, tan: filTan, radius: (t) => lerp(0.008, 0.005, t), ref: [0, 0, 1] },
-      cnt.filament.nt,
-      cnt.filament.nth,
-      sr.fork('fil'),
-      (t) => mixRgb([0.93, 0.95, 0.82], [0.85, 0.92, 0.7], t),
-    );
+    tubes.push({ group: 1 + 2 * k, pos: filPos, radius: (t) => lerp(0.008, 0.005, t) });
     // Anther: lies across the filament tip (versatile anther), tilted a little.
     const end = filPos(1);
-    const tEnd = filTan(1);
+    const tEnd = fdTangent(filPos)(1);
     const swing: Vec3 = [-sa, ca, 0];
-    const axis = normalize([tEnd[0] * 0.3 + swing[0] * 0.95, tEnd[1] * 0.3 + swing[1] * 0.95, tEnd[2] * 0.3 + swing[2] * 0.95]);
+    // in the bud the anthers lie along the filament; they swing across it as the flower opens
+    const w = smoothstep(0.2, 0.8, o);
+    const tw = lerp(1, 0.3, w);
+    const sw = 0.95 * w;
+    const axis = normalize([tEnd[0] * tw + swing[0] * sw, tEnd[1] * tw + swing[1] * sw, tEnd[2] * tw + swing[2] * sw]);
     const half = lerp(0.065, 0.12, o); // small anthers while the bud is closed
-    const aPos = (t: number): Vec3 => madd(end, axis, (t * 2 - 1) * half);
-    w.group = 2 + 2 * k;
+    tubes.push({
+      group: 2 + 2 * k,
+      pos: (t) => madd(end, axis, (t * 2 - 1) * half),
+      radius: (t) => lerp(0.026, 0.043, o) * Math.pow(Math.max(0, Math.sin(Math.PI * t)), 0.55) + 0.004,
+    });
+  }
+  return tubes;
+}
+
+// Candidate poses, the closest to the natural one first. Shortening costs more than closing in.
+const CANDIDATES: readonly CentreFit[] = [1, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0]
+  .flatMap((spread) =>
+    [1, 0.88, 0.76, 0.64, 0.5].flatMap((length) =>
+      [0, 0.2, -0.2, 0.4, -0.4].map((turn) => ({ spread, length, turn })),
+    ),
+  )
+  .sort((a, b) => cost(a) - cost(b));
+
+function cost(f: CentreFit): number {
+  return 1 - f.spread + 2 * (1 - f.length) + 0.6 * Math.abs(f.turn);
+}
+
+const fitCache = new Map<string, CentreFit[]>();
+
+/** Pose of the pistil and each stamen such that none passes through a tepal (touching is allowed). */
+export function fitCentre(p: FlowerParams): CentreFit[] {
+  const key = `${p.seed}|${p.openness}|${p.petalCurl}`;
+  const hit = fitCache.get(key);
+  if (hit) return hit;
+  const index = surfaceIndex(lilyTepalSurfaces(p).map((s) => s.P));
+  const rng = createRng(p.seed).fork('centre');
+  const fits: CentreFit[] = [];
+  for (let part = 0; part <= 6; part++) {
+    const found = CANDIDATES.find((c) => {
+      fits[part] = c;
+      return lilyCentreTubes(p, rng, fits)
+        .filter((t) => Math.ceil(t.group / 2) === part)
+        .every((t) => index.tubeClear(t.pos, t.radius, 0.004));
+    });
+    fits[part] = found ?? CANDIDATES[CANDIDATES.length - 1];
+  }
+  if (fitCache.size >= 64) fitCache.clear();
+  fitCache.set(key, fits);
+  return fits;
+}
+
+function buildCentre(p: FlowerParams, n: number, rng: Rng, fit?: readonly CentreFit[]): PointCloud {
+  const cnt = centreCounts(n);
+  const w = new PointWriter(cnt.total);
+  w.part = PartId.Centre;
+  const anther = parseHex(p.colorCentre) as RGB;
+  const rust = mixRgb(scaleRgb(anther, 0.8), [0.55, 0.26, 0.1], 0.55);
+
+  for (const tube of lilyCentreTubes(p, rng, fit)) {
+    const k = Math.floor((tube.group - 1) / 2);
+    const kind = tube.group === 0 ? 'pistil' : tube.group % 2 ? 'fil' : 'ant';
+    const g = kind === 'pistil' ? cnt.pistil : kind === 'fil' ? cnt.filament : cnt.anther;
+    const tan = fdTangent(tube.pos);
+    w.group = tube.group;
     sampleTube(
       w,
-      { pos: aPos, tan: () => axis, radius: (t) => lerp(0.026, 0.043, o) * Math.pow(Math.max(0, Math.sin(Math.PI * t)), 0.55) + 0.004, ref: [0, 0, 1] },
-      cnt.anther.nt,
-      cnt.anther.nth,
-      sr.fork('ant'),
-      (t, ang) => scaleRgb(mixRgb(rust, anther, 0.25 + 0.2 * Math.sin(ang * TAU)), 0.9 + 0.2 * t),
+      { pos: tube.pos, tan, radius: tube.radius, ref: kind === 'pistil' ? [0, 1, 0.2] : [0, 0, 1] },
+      g.nt,
+      g.nth,
+      kind === 'pistil' ? rng.fork('pistil') : rng.fork(`stamen-${k}`).fork(kind),
+      (t, ang) =>
+        kind === 'pistil'
+          ? t > 0.92
+            ? mixRgb([0.85, 0.9, 0.5], [0.95, 0.85, 0.4], (t - 0.92) / 0.08)
+            : mixRgb([0.9, 0.95, 0.78], [0.8, 0.9, 0.6], t)
+          : kind === 'fil'
+            ? mixRgb([0.93, 0.95, 0.82], [0.85, 0.92, 0.7], t)
+            : scaleRgb(mixRgb(rust, anther, 0.25 + 0.2 * Math.sin(ang * TAU)), 0.9 + 0.2 * t),
     );
   }
   return w.finish();
 }
 
-/** Mean of the Centre points in head-local coordinates (deterministic; used by the bouquet layout). */
+/**
+ * Mean of the Centre points in head-local coordinates (deterministic; used by the bouquet layout).
+ * Uses the natural pose, so the layout does not depend on how the stamens were fitted.
+ */
 export function lilyCentreMean(p: FlowerParams): Vec3 {
-  const cloud = buildCentre(p, 600, createRng(p.seed).fork('centre'));
+  const cloud = buildCentre(p, 600, createRng(p.seed).fork('centre'), Array<CentreFit>(7).fill({ ...NATURAL, root: LAYOUT_ROOT }));
   let x = 0;
   let y = 0;
   let z = 0;
@@ -417,10 +504,11 @@ export function generateLily(p: FlowerParams, plan: Plan): PointCloud {
   const base = parseHex(p.colorPrimary) as RGB;
   const sec = p.colorSecondary ? (parseHex(p.colorSecondary) as RGB) : undefined;
   const trng = rng.fork('tepals');
+  const surfaces = lilyTepalSurfaces(p, plan.petals.map((g) => g.cfg));
   plan.petals.forEach((g, k) => {
     const r = trng.fork(`tepal-${k}`);
-    const phases = [r.range(0, TAU), r.range(0, TAU), r.range(0, TAU), r.range(0, TAU), r.range(0, TAU)];
-    const surf = createSurface(g.cfg, phases);
+    for (let i = 0; i < 5; i++) r.next(); // the phase draws, made in lilyTepalSurfaces
+    const surf = surfaces[k];
     tw.group = k;
     sampleSurface(tw, surf.P, {
       ns: g.ns,
@@ -431,7 +519,7 @@ export function generateLily(p: FlowerParams, plan: Plan): PointCloud {
       thickness: (s) => lerp(0.016, 0.008, s),
     });
   });
-  const head = mergePointClouds([tw.finish(), buildCentre(p, plan.centre, rng.fork('centre'))]);
+  const head = mergePointClouds([tw.finish(), buildCentre(p, plan.centre, rng.fork('centre'), fitCentre(p))]);
 
   const e1 = normalize(cross([0, 1, 0], stem.endTangent));
   const e2 = cross(stem.endTangent, e1);
