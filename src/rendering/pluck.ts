@@ -173,7 +173,9 @@ export function restPose(groupId: number, baseX: number, baseY: number, lowestSt
   return { x: baseX + Math.cos(a) * r, y: baseY + Math.sin(a) * r, z: lowestStemZ + PLUCK.restOffset, yaw: 2 * Math.PI * hash24(groupId, 13) };
 }
 
-export interface Disc { x: number; y: number; r: number }
+export interface Disc { x: number; y: number; r: number; top?: number }
+/** Petals may lie on each other, but centres stay this share of their summed radii apart (no clumps). */
+export const SPREAD = 0.6;
 export const REST_GAP = 0.01;
 
 const flatQ = (stats: PetalStats, yaw: number): Q => qMul(qAxis([0, 0, 1], yaw), qFromTo(stats.normal, [0, 0, 1]));
@@ -183,20 +185,24 @@ const flatQ = (stats: PetalStats, yaw: number): Q => qMul(qAxis([0, 0, 1], yaw),
  * (resting petals and stem bases). Searches a golden-angle spiral outward, so crowded floors spread instead of stacking.
  * z is raised so that the lowest point of the flattened petal touches the floor and nothing goes through it.
  */
-export function settleRest(pref: RestPose, stats: PetalStats, taken: readonly Disc[]): RestPose & { r: number } {
+export function settleRest(pref: RestPose, stats: PetalStats, taken: readonly Disc[]): RestPose & { r: number; top: number } {
   const r = stats.radius;
-  const free = (x: number, y: number) => taken.every((d) => Math.hypot(x - d.x, y - d.y) >= r + d.r + REST_GAP);
+  const free = (x: number, y: number) => taken.every((d) => Math.hypot(x - d.x, y - d.y) >= SPREAD * (r + d.r));
   let x = pref.x, y = pref.y;
   for (let k = 1; !free(x, y) && k < 20000; k++) {
     const d = Math.max(r, 0.02) * 0.5 * Math.sqrt(k), a = k * 2.399963;
     x = pref.x + Math.cos(a) * d; y = pref.y + Math.sin(a) * d;
   }
   const q = flatQ(stats, pref.yaw);
-  let minZ = 0;
+  let minZ = 0, maxZ = 0;
   for (let j = 0; j < stats.offsets.length; j += 3) {
-    minZ = Math.min(minZ, qRot(q, [stats.offsets[j], stats.offsets[j + 1], stats.offsets[j + 2]])[2]);
+    const h = qRot(q, [stats.offsets[j], stats.offsets[j + 1], stats.offsets[j + 2]])[2];
+    minZ = Math.min(minZ, h); maxZ = Math.max(maxZ, h);
   }
-  return { x, y, z: pref.z - minZ, yaw: pref.yaw, r };
+  // lie on top of whatever it overlaps, never inside it
+  let floor = pref.z;
+  for (const d of taken) if (d.top !== undefined && Math.hypot(x - d.x, y - d.y) < r + d.r) floor = Math.max(floor, d.top + REST_GAP);
+  return { x, y, z: floor - minZ, yaw: pref.yaw, r, top: floor - minZ + maxZ };
 }
 
 export interface PetalPose { center: V3; q: Q; done: boolean }
@@ -218,7 +224,7 @@ export function petalPose(stats: PetalStats, rest: RestPose, groupId: number, t:
   const se = smooth(air);
   const drop = air * air * (0.6 + 0.4 * air); // gravity: slow to leave, fast to arrive
   const phase = 2 * Math.PI * hash24(groupId, 14);
-  const sway = 0.06 * (Math.sin(2 * Math.PI * 1.2 * air + phase) - Math.sin(phase)) * (1 - air);
+  const sway = 0.11 * (Math.sin(2 * Math.PI * 1.6 * air + phase) - Math.sin(phase)) * (1 - air);
   const dx = rest.x - pc[0], dy = rest.y - pc[1];
   const dl = Math.hypot(dx, dy) || 1;
   const rock = 0.22 * Math.sin(3 * Math.PI * land) * (1 - land) * (1 - land); // zero at touchdown and at rest
@@ -229,7 +235,7 @@ export function petalPose(stats: PetalStats, rest: RestPose, groupId: number, t:
   ];
   const spinDir = hash24(groupId, 15) < 0.5 ? -1 : 1;
   const spin = qAxis(stats.normal, spinDir * Math.PI * (1 - se));
-  const wobble = qAxis(stats.tangent, 0.35 * (Math.sin(2 * Math.PI * 1.5 * air + phase) - Math.sin(phase)) * (1 - air));
+  const wobble = qAxis(stats.tangent, 0.6 * (Math.sin(2 * Math.PI * 1.6 * air + phase + Math.PI / 2) - Math.sin(phase + Math.PI / 2)) * (1 - air));
   const air_q = qMul(qMul(wobble, spin), qSlerp([0, 0, 0, 1], qFlat, se));
   const q = land > 0 ? qMul(qAxis([Math.cos(phase), Math.sin(phase), 0], rock), qFlat) : air_q;
   return { center, q, done: false };

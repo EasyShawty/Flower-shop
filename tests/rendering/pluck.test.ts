@@ -143,14 +143,14 @@ describe('pickPetal', () => {
 });
 
 describe('resting petals', () => {
-  it('never overlap each other and never go through the floor', () => {
+  it('never clump or sink into each other and never go through the floor', () => {
     const floor = 0;
-    const taken: { x: number; y: number; r: number }[] = [];
+    const taken: { x: number; y: number; r: number; top: number }[] = [];
     for (const g of petalGroups.slice(0, 60)) {
       const idx = groupIndices(gi, g);
       const stats = petalStats(idx, cloud.positions, cloud.normals, cloud.tangents);
       const rest = settleRest(restPose(g, 0, 0, floor), stats, taken);
-      for (const d of taken) expect(Math.hypot(rest.x - d.x, rest.y - d.y)).toBeGreaterThanOrEqual(rest.r + d.r);
+      for (const d of taken) expect(Math.hypot(rest.x - d.x, rest.y - d.y)).toBeGreaterThanOrEqual(0.6 * (rest.r + d.r));
       taken.push(rest);
       const out = { positions: new Float32Array(idx.length * 3), normals: new Float32Array(idx.length * 3), tangents: new Float32Array(idx.length * 3) };
       for (const t of [1.2, 1.25, PLUCK_TOTAL_SEC + 1]) {
