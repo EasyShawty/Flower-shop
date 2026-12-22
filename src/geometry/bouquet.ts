@@ -15,6 +15,8 @@
  *  - 2 to 4 flowers are a hand-held posy instead: a narrow dome, evenly spaced around, and no tie point.
  *    Each stem passes the grip at its own spot, offset sideways by the same turn, so the stems
  *    spiral past each other (as in a florist's hand-tie) and never meet.
+ *  - More than 4 flowers get a paper wrap and ribbon bow (wrap.ts) unless `wrap` is 'none'. Its points
+ *    come out of the same budget, so the total stays what it was and the flowers are a little sparser.
  *  - Leaves only on the upper stem, fewer, ~75% size, pointing outward; stems are slimmer (x0.6) and get
  *    a smaller point share; the freed budget goes to the petals.
  */
@@ -27,6 +29,7 @@ import { planFlower, type Plan, type PlanOptions } from './plan';
 import { generateRose } from './rose';
 import { generateLily, lilyHeadInfo } from './lily';
 import { createSurface } from './surface';
+import { WRAP_DEFAULTS, WRAP_SHARE, buildWrap } from './wrap';
 
 // --------------------------------------------------------------------------- colour jitter
 
@@ -271,6 +274,8 @@ export interface BouquetPlan {
   density: number;
   reduced: boolean;
   total: number;
+  /** Points of the paper wrap and bow (included in total); 0 when there is none. */
+  wrapPoints: number;
 }
 
 /** Plans every flower (no sampling) and lowers the shared density until the sum fits maxPoints. */
@@ -289,7 +294,12 @@ export function planBouquet(b: BouquetParams): BouquetPlan {
     reduced = true;
   }
   if (total > LIMITS.maxPoints) throw new StudioError('INTERNAL', 'Could not fit the bouquet in LIMITS.maxPoints.');
-  return { flowers: layout.flowers, plans, poses: layout.poses, layout, density: d, reduced, total };
+  let wrapPoints = 0;
+  if (b.count > 4 && b.wrap !== 'none') {
+    plans = planAll(d * Math.sqrt(1 - WRAP_SHARE));
+    wrapPoints = total - sum(plans);
+  }
+  return { flowers: layout.flowers, plans, poses: layout.poses, layout, density: d, reduced, total, wrapPoints };
 }
 
 // --------------------------------------------------------------------------- assembly
@@ -305,10 +315,29 @@ export function generateBouquet(b: BouquetParams, bp: BouquetPlan = planBouquet(
     clouds.push(transformPointCloud(flower, mat));
   }
 
+  const flowers = mergePointClouds(clouds); // flowerIds are carried and offset per flower by mergePointClouds
+  let all = flowers;
+  if (bp.wrapPoints > 0) {
+    const { poses, headDist } = bp.layout;
+    const lowestHead = Math.min(...poses.map((p, i) => p.d[2] * headDist[i]));
+    const wrap = buildWrap({
+      clouds,
+      top: Math.max(lowestHead, 0.35 * bp.layout.domeRadius),
+      bottom: (0.6 * poses.reduce((sum, p) => sum + p.base[2], 0)) / poses.length,
+      size: b.template.size * (1 + 0.4 * smoothstep(5, 25, b.count)),
+      points: bp.wrapPoints,
+      paper: parseHex(b.wrapColor ?? WRAP_DEFAULTS.wrapColor) as RGB,
+      ribbon: parseHex(b.ribbonColor ?? WRAP_DEFAULTS.ribbonColor) as RGB,
+      seed: b.seed,
+    });
+    all = mergePointClouds([flowers, wrap]);
+    all.flowerIds!.fill(0, flowers.count); // the wrap is not an extra flower; ids stay 0..n-1
+  }
+
   // Lift so the lowest point (a cut stem end) sits on z=0. Positions are our own copies.
   let minZ = Infinity;
-  for (const cl of clouds) for (let k = 2; k < cl.count * 3; k += 3) minZ = Math.min(minZ, cl.positions[k]);
-  for (const cl of clouds) for (let k = 2; k < cl.count * 3; k += 3) cl.positions[k] -= minZ;
+  for (let k = 2; k < all.count * 3; k += 3) minZ = Math.min(minZ, all.positions[k]);
+  for (let k = 2; k < all.count * 3; k += 3) all.positions[k] -= minZ;
 
-  return mergePointClouds(clouds); // flowerIds are carried and offset per flower by mergePointClouds
+  return all;
 }

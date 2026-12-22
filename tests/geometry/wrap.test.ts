@@ -1,0 +1,96 @@
+/** Paper wrap and ribbon bow for bouquets of more than 4. */
+import { describe, expect, it } from 'vitest';
+import { PartId, type BouquetParams, type PointCloud } from '../../src/contracts/types';
+import { geometryEngine as E } from '../../src/geometry';
+import { validatePointCloud } from '../../src/utils/pointcloud';
+
+const bq = (over: Partial<BouquetParams> = {}, kind: 'rose' | 'lily' = 'rose'): BouquetParams => ({
+  ...E.defaultBouquetParams(),
+  template: { ...E.defaultFlowerParams(kind), pointDensity: 3 },
+  ...over,
+});
+const gen = (b: BouquetParams): PointCloud => E.generate({ type: 'bouquet', bouquet: b });
+const others = (c: PointCloud): number => c.partIds.reduce((n, p) => n + (p === PartId.Other ? 1 : 0), 0);
+
+/**
+ * Share of flower points that lie outside the paper: for each, the farthest paper point in the same
+ * small window of azimuth and height must be farther from the axis.
+ */
+function outsideShare(c: PointCloud): number {
+  const NA = 96;
+  const H = 0.08;
+  const key = (a: number, j: number): number => j * NA + ((a + NA) % NA);
+  const cell = (i: number): [number, number, number] => {
+    const x = c.positions[i * 3];
+    const y = c.positions[i * 3 + 1];
+    return [Math.floor(((Math.atan2(y, x) / (2 * Math.PI) + 1) % 1) * NA), Math.floor(c.positions[i * 3 + 2] / H), Math.hypot(x, y)];
+  };
+  const paper = new Map<number, number>();
+  let paperGroup = -1;
+  for (let i = 0; i < c.count; i++) {
+    if (c.partIds[i] !== PartId.Other) continue;
+    if (paperGroup < 0) {
+      // the paper is by far the largest Other group
+      const size = new Map<number, number>();
+      for (let k = i; k < c.count; k++) size.set(c.groupIds[k], (size.get(c.groupIds[k]) ?? 0) + 1);
+      paperGroup = [...size].sort((a, b) => b[1] - a[1])[0][0];
+    }
+    if (c.groupIds[i] !== paperGroup) continue;
+    const [a, j, r] = cell(i);
+    paper.set(key(a, j), Math.max(paper.get(key(a, j)) ?? 0, r));
+  }
+  let skirt = Infinity; // lower edge: stems leave through the opening below it
+  for (let i = 0; i < c.count; i++) if (c.partIds[i] === PartId.Other && c.groupIds[i] === paperGroup) skirt = Math.min(skirt, c.positions[i * 3 + 2]);
+  let out = 0;
+  let seen = 0;
+  for (let i = 0; i < c.count; i++) {
+    if (c.partIds[i] === PartId.Other || c.positions[i * 3 + 2] < skirt + H) continue;
+    const [a, j, r] = cell(i);
+    let far = 0;
+    for (let da = -1; da <= 1; da++) for (let dj = -1; dj <= 1; dj++) far = Math.max(far, paper.get(key(a + da, j + dj)) ?? 0);
+    if (far === 0) continue; // above the rim or below the skirt
+    seen++;
+    if (r > far) out++;
+  }
+  expect(seen).toBeGreaterThan(1000);
+  return out / seen;
+}
+
+describe('wrap', () => {
+  it('only above 4 flowers, and not with wrap none', () => {
+    expect(others(gen(bq({ count: 4 })))).toBe(0);
+    expect(others(gen(bq({ count: 5 })))).toBeGreaterThan(1000);
+    expect(others(gen(bq({ count: 7, wrap: 'none' })))).toBe(0);
+  });
+
+  it('keeps the point total, matches the estimate, ids stay 0..n-1, deterministic', () => {
+    for (const count of [5, 12, 25]) {
+      const b = bq({ count });
+      const c = gen(b);
+      expect(validatePointCloud(c)).toEqual([]);
+      expect(c.count).toBe(E.estimatePointCount({ type: 'bouquet', bouquet: b }));
+      expect(c.count).toBe(E.estimatePointCount({ type: 'bouquet', bouquet: { ...b, wrap: 'none' } }));
+      expect(new Set(c.flowerIds!).size).toBe(count);
+      expect(c.flowerIds!.reduce((m, v) => Math.max(m, v), 0)).toBe(count - 1);
+      expect(Buffer.from(gen(b).positions.buffer).equals(Buffer.from(c.positions.buffer))).toBe(true);
+    }
+  });
+
+  it('colours can be set, bad values are rejected', () => {
+    const a = gen(bq());
+    const b = gen(bq({ wrapColor: '#203050', ribbonColor: '#ffffff' }));
+    expect(Buffer.from(a.colors.buffer).equals(Buffer.from(b.colors.buffer))).toBe(false);
+    expect(() => gen(bq({ wrapColor: 'blue' }))).toThrow();
+    expect(() => gen(bq({ wrap: 'foil' as 'none' }))).toThrow();
+  });
+
+  for (const kind of ['rose', 'lily'] as const) {
+    it(`${kind}: flowers do not poke through the paper`, () => {
+      let worst = 0;
+      for (const count of [5, 9, 25])
+        for (const spread of [0, 1]) worst = Math.max(worst, outsideShare(gen(bq({ count, spread, heightVariation: 1 }, kind))));
+      console.info(`[wrap ${kind}] worst share outside the paper ${worst.toFixed(5)}`);
+      expect(worst).toBe(0);
+    });
+  }
+});

@@ -185,11 +185,30 @@ export function sanitizeRequest(input: unknown): { request: SanitizedRequest | n
   const spread = readNumber(b, 'spread', 'bouquet', issues, R.spread, false);
   const heightVariation = readNumber(b, 'heightVariation', 'bouquet', issues, R.heightVariation, false);
   const colorVariation = readNumber(b, 'colorVariation', 'bouquet', issues, R.colorVariation, false);
+  const wrap = b.wrap;
+  if (wrap !== undefined && wrap !== 'paper' && wrap !== 'none') {
+    issues.push({ path: 'bouquet.wrap', message: `must be 'paper' or 'none'.`, severity: 'error' });
+  }
+  const wrapColor = readColour(b, 'wrapColor', 'bouquet', issues, true);
+  const ribbonColor = readColour(b, 'ribbonColor', 'bouquet', issues, true);
   const t = sanitizeFlower(b.template, 'bouquet.template');
   issues.push(...t.issues);
   if (issues.some((i) => i.severity === 'error') || !t.params) return { request: null, issues };
   return {
-    request: { type: 'bouquet', bouquet: { seed, count, spread, heightVariation, colorVariation, template: t.params } },
+    request: {
+      type: 'bouquet',
+      bouquet: {
+        seed,
+        count,
+        spread,
+        heightVariation,
+        colorVariation,
+        template: t.params,
+        ...(wrap === undefined ? {} : { wrap: wrap as 'paper' | 'none' }),
+        ...(wrapColor === undefined ? {} : { wrapColor }),
+        ...(ribbonColor === undefined ? {} : { ribbonColor }),
+      },
+    },
     issues,
   };
 }
