@@ -107,7 +107,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   const SLOTS = MAX_FLOWERS + 1; // the last slot belongs to plucked petals: no bend, full detail
   const brush = new BrushField();
   const sway = new SwayField();
-  let lastSway = 0, lastKnock = 0;
+  let lastSway = 0;
   const clock0 = performance.now();
   const seconds = (ms: number) => (ms - clock0) / 1000;
   const uKeepArr = new Float32Array(SLOTS).fill(1);
@@ -692,7 +692,6 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         const e = camera.matrixWorld.elements, c = Math.cos(points.rotation.z), n = Math.sin(points.rotation.z);
         const wx = (e[0] * v.vx - e[4] * v.vy) / v.speed, wy = (e[1] * v.vx - e[5] * v.vy) / v.speed;
         sway.kick(groupIdx.flower[g], (c * wx + n * wy) * power * 0.25, (c * wy - n * wx) * power * 0.25, physicsInfo);
-        if (power >= 1 && nowMs - lastKnock > 700) { lastKnock = nowMs; doPluck(g); }
       }
     }
     sway.step(dt);
