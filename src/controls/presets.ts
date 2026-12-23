@@ -49,3 +49,10 @@ export const setMixed = (b: BouquetParams, on: boolean): BouquetParams => ({
   ...b,
   colorVariation: on ? MIXED_VARIATION : 0,
 });
+
+/** One-tap lily varieties: petal, speckle and anther colours together. */
+export const LILY_VARIETIES = [
+  { label: 'White', colorPrimary: '#fbf8ef', colorSecondary: '#e6e0b8', colorCentre: '#d9a02b' },
+  { label: 'Pink speckled', colorPrimary: '#ff9cc0', colorSecondary: '#8f0a47', colorCentre: '#b4531f' },
+  { label: 'Orange', colorPrimary: '#ff8a1f', colorSecondary: '#6e1f05', colorCentre: '#7a2e12' },
+] as const;

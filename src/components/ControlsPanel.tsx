@@ -21,6 +21,7 @@ import {
   FlowerShapeControls,
   FlowerTypeControl,
 } from '../controls/FlowerPanel';
+import { LILY_VARIETIES } from '../controls/presets';
 import { PresetSwatches } from '../controls/PresetSwatches';
 import { lilySupported } from '../controls/lily';
 import { PointEstimate } from '../controls/PointEstimate';
@@ -164,6 +165,24 @@ export function ControlsPanel(props: {
             onChange={switchType}
           />
         </Section>
+
+        {flower.kind === 'lily' && (
+          <Section title="Lily variety">
+            <div role="group" aria-label="Lily varieties" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {LILY_VARIETIES.map(({ label, ...colours }) => (
+                <button
+                  key={label}
+                  type="button"
+                  className="ctl-btn"
+                  aria-pressed={flower.colorPrimary === colours.colorPrimary && flower.colorSecondary === colours.colorSecondary}
+                  onClick={() => editFlower((f) => ({ ...f, ...colours }))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Section>
+        )}
 
         <Section title="Pick a colour">
           <PresetSwatches
