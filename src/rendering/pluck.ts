@@ -167,9 +167,15 @@ export function petalStats(idx: ArrayLike<number>, positions: ArrayLike<number>,
 export interface RestPose { x: number; y: number; z: number; yaw: number }
 
 /** Deterministic resting place near the flower's stem base: 0.15-0.7 away, z = lowest stem z + 0.01. */
-export function restPose(groupId: number, baseX: number, baseY: number, lowestStemZ: number): RestPose {
+export function restPose(groupId: number, baseX: number, baseY: number, lowestStemZ: number, from?: V3): RestPose {
   const a = 2 * Math.PI * hash24(groupId, 11);
   const r = PLUCK.minRadius + (PLUCK.maxRadius - PLUCK.minRadius) * hash24(groupId, 12);
+  if (from) { // straight down: keep the petal's own side of the stem, pulled in close to the base
+    const dx = (from[0] - baseX) * 0.35, dy = (from[1] - baseY) * 0.35;
+    const k = Math.min(1, 0.3 / (Math.hypot(dx, dy) || 1));
+    const j = 0.06 * hash24(groupId, 12);
+    return { x: baseX + dx * k + Math.cos(a) * j, y: baseY + dy * k + Math.sin(a) * j, z: lowestStemZ + PLUCK.restOffset, yaw: 2 * Math.PI * hash24(groupId, 13) };
+  }
   return { x: baseX + Math.cos(a) * r, y: baseY + Math.sin(a) * r, z: lowestStemZ + PLUCK.restOffset, yaw: 2 * Math.PI * hash24(groupId, 13) };
 }
 
@@ -187,22 +193,17 @@ const flatQ = (stats: PetalStats, yaw: number): Q => qMul(qAxis([0, 0, 1], yaw),
  */
 export function settleRest(pref: RestPose, stats: PetalStats, taken: readonly Disc[]): RestPose & { r: number; top: number } {
   const r = stats.radius;
-  const free = (x: number, y: number) => taken.every((d) => Math.hypot(x - d.x, y - d.y) >= SPREAD * (r + d.r));
-  let x = pref.x, y = pref.y;
-  for (let k = 1; !free(x, y) && k < 20000; k++) {
-    const d = Math.max(r, 0.02) * 0.5 * Math.sqrt(k), a = k * 2.399963;
-    x = pref.x + Math.cos(a) * d; y = pref.y + Math.sin(a) * d;
-  }
+  const { x, y } = pref;
   const q = flatQ(stats, pref.yaw);
   let minZ = 0, maxZ = 0;
   for (let j = 0; j < stats.offsets.length; j += 3) {
     const h = qRot(q, [stats.offsets[j], stats.offsets[j + 1], stats.offsets[j + 2]])[2];
     minZ = Math.min(minZ, h); maxZ = Math.max(maxZ, h);
   }
-  // lie on top of whatever it overlaps, never inside it
-  let floor = pref.z;
-  for (const d of taken) if (d.top !== undefined && Math.hypot(x - d.x, y - d.y) < r + d.r) floor = Math.max(floor, d.top + REST_GAP);
-  return { x, y, z: floor - minZ, yaw: pref.yaw, r, top: floor - minZ + maxZ };
+  // each petal underneath adds only a paper-thin layer, so a pile never floats
+  const under = taken.filter((d) => d.top !== undefined && Math.hypot(x - d.x, y - d.y) < r + d.r).length;
+  const z = pref.z - minZ + 0.004 * Math.min(12, under);
+  return { x, y, z, yaw: pref.yaw, r, top: z + maxZ };
 }
 
 export interface PetalPose { center: V3; q: Q; done: boolean }
@@ -224,7 +225,7 @@ export function petalPose(stats: PetalStats, rest: RestPose, groupId: number, t:
   const se = smooth(air);
   const drop = air * air * (0.6 + 0.4 * air); // gravity: slow to leave, fast to arrive
   const phase = 2 * Math.PI * hash24(groupId, 14);
-  const sway = 0.11 * (Math.sin(2 * Math.PI * 1.6 * air + phase) - Math.sin(phase)) * (1 - air);
+  const sway = 0.05 * (Math.sin(2 * Math.PI * 1.6 * air + phase) - Math.sin(phase)) * (1 - air);
   const dx = rest.x - pc[0], dy = rest.y - pc[1];
   const dl = Math.hypot(dx, dy) || 1;
   const rock = 0.22 * Math.sin(3 * Math.PI * land) * (1 - land) * (1 - land); // zero at touchdown and at rest

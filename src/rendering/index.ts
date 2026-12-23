@@ -742,7 +742,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
     hiddenGroups[groupId] = 1;
     setGroupState(groupId, 1);
-    const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
+    const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest, stats.centroid);
     const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius, top: (r.rest as { top?: number }).top }));
     for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04, top: undefined }); // keep clear of stems
     return settleRest(pref, stats, taken);
