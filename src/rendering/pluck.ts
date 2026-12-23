@@ -348,3 +348,42 @@ export function pickPetal(inp: PickInput): number | null {
   }
   return best;
 }
+
+/** Pull-to-pluck: drag distance that tears a petal off, how far it bends first, and the long press on touch. */
+export const PULL = { detachPx: 110, maxAngle: 0.85, softPx: 70, springSec: 0.6, longPressMs: 450, slopPx: 8 } as const;
+export interface Hinge { base: V3; axis: V3 }
+
+/** Hinge at the petal point nearest the head centre; the axis is chosen so the petal swings toward `dir`. */
+export function makeHinge(idx: ArrayLike<number>, pos: ArrayLike<number>, head: V3, centroid: V3, dir: V3): Hinge {
+  let best = Infinity, base: V3 = centroid;
+  for (let j = 0; j < idx.length; j++) {
+    const i = idx[j] * 3, d = Math.hypot(pos[i] - head[0], pos[i + 1] - head[1], pos[i + 2] - head[2]);
+    if (d < best) { best = d; base = [pos[i], pos[i + 1], pos[i + 2]]; }
+  }
+  const a = [centroid[0] - base[0], centroid[1] - base[1], centroid[2] - base[2]];
+  let x = a[1] * dir[2] - a[2] * dir[1], y = a[2] * dir[0] - a[0] * dir[2], z = a[0] * dir[1] - a[1] * dir[0];
+  if (Math.hypot(x, y, z) < 1e-9) { x = 1; y = 0; z = 0; }
+  const l = Math.hypot(x, y, z);
+  return { base, axis: [x / l, y / l, z / l] };
+}
+
+/** Resistance: the harder you pull, the less extra it gives. */
+export const pullAngle = (px: number): number => PULL.maxAngle * (1 - Math.exp(-Math.max(0, px) / PULL.softPx));
+/** Damped swing back after an early release. */
+export const springAngle = (from: number, t: number): number => (t >= PULL.springSec ? 0 : from * Math.exp(-7 * t) * Math.cos(18 * t));
+
+/** The whole petal rotated rigidly about its hinge. */
+export function hingePose(stats: PetalStats, h: Hinge, angle: number): PetalPose {
+  const q = qAxis(h.axis, angle), c = stats.centroid;
+  const r = qRot(q, [c[0] - h.base[0], c[1] - h.base[1], c[2] - h.base[2]]);
+  return { center: [h.base[0] + r[0], h.base[1] + r[1], h.base[2] + r[2]], q, done: false };
+}
+
+/** Carries the bent shape into the fall, fading it out so nothing jumps at the moment of tearing off. */
+export function blendFromHinge(fall: PetalPose, stats: PetalStats, h: Hinge, angle: number, t: number): PetalPose {
+  const k = 1 - smooth(t / 0.5);
+  if (k <= 0) return fall;
+  const bent = hingePose(stats, h, angle * k).center, c = stats.centroid;
+  return { center: [fall.center[0] + bent[0] - c[0], fall.center[1] + bent[1] - c[1], fall.center[2] + bent[2] - c[2]],
+    q: qMul(fall.q, qAxis(h.axis, angle * k)), done: fall.done };
+}

@@ -3,7 +3,7 @@ import { PartId, StudioError } from '../../src/contracts/types';
 import { makeFakeBouquet } from '../../src/rendering/dev/fakeCloud';
 import { computeFlowerPhysics } from '../../src/rendering/physics';
 import {
-  HOVER, HoverTracker, PLUCK, PLUCK_TOTAL_SEC, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose, settleRest,
+  HOVER, HoverTracker, PLUCK, PLUCK_TOTAL_SEC, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose, settleRest, makeHinge, hingePose, pullAngle, springAngle, PULL,
 } from '../../src/rendering/pluck';
 
 const cloud = makeFakeBouquet({ flowers: 3, totalPoints: 60_000, seed: 2 });
@@ -158,5 +158,18 @@ describe('resting petals', () => {
         for (let j = 0; j < idx.length; j++) expect(out.positions[j * 3 + 2]).toBeGreaterThan(floor - 1e-4);
       }
     }
+  });
+});
+
+describe('pull to pluck', () => {
+  it('bends rigidly about the base, resists, and springs back', () => {
+    const idx = groupIndices(gi, petalGroups[0]);
+    const stats = petalStats(idx, cloud.positions, cloud.normals, cloud.tangents);
+    const h = makeHinge(idx, cloud.positions, [0, 0, 0], stats.centroid, [0, 0, 1]);
+    const before = Math.hypot(...stats.centroid.map((v, k) => v - h.base[k]));
+    const c = hingePose(stats, h, 0.6).center;
+    expect(Math.hypot(...c.map((v, k) => v - h.base[k]))).toBeCloseTo(before, 6);
+    expect(pullAngle(100) - pullAngle(50)).toBeLessThan(pullAngle(50) - pullAngle(0));
+    expect(springAngle(0.5, PULL.springSec)).toBe(0);
   });
 });

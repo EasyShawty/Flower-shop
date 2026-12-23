@@ -31,7 +31,7 @@ import { assemblyDelays, type AssemblyParams } from './assembly';
 import { layoutWords, type WordInstances } from '../utils/wordLayout';
 import { WORDS, atlasCell, atlasLayout, instancesByGroup } from './words';
 import {
-  HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, restPose, settleRest,
+  HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, PULL, makeHinge, pullAngle, springAngle, hingePose, blendFromHinge, type Hinge, restPose, settleRest,
   type GroupIndex, type PetalStats, type RestPose,
 } from './pluck';
 import {
@@ -165,7 +165,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   let stateArr: Uint8Array | null = null;
   let stateAttr: THREE.BufferAttribute | null = null;
   let stemMinZ = new Float32Array(MAX_FLOWERS);
-  interface PluckedRender { groupId: number; idx: Uint32Array; stats: PetalStats; rest: RestPose; at: number; t0: number; done: boolean }
+  interface PluckedRender {
+  hinge?: { hinge: Hinge; angle: number; held: boolean; spring?: number }; groupId: number; idx: Uint32Array; stats: PetalStats; rest: RestPose; at: number; t0: number; done: boolean }
   let pluckedR: PluckedRender[] = [];
   let pluckBuf: { count: number; positions: Float32Array; normals: Float32Array; tangents: Float32Array; colors: Float32Array; flowers: Float32Array; parts: Uint8Array; groups: Float32Array } | null = null;
   let pluckObj: THREE.Points | null = null;
@@ -422,6 +423,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
 
   function clearHover(): void {
     const had = hover.reset() || hoverGroup >= 0;
+    if (!grab) canvas.style.cursor = '';
     hoverGroup = -1;
     material.uniforms.uHiGroup.value = -1;
     if (had) emitHover(null);
@@ -495,7 +497,10 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     let any = false;
     for (const r of pluckedR) {
       if (r.done && !force) continue;
-      const pose = petalPose(r.stats, r.rest, r.groupId, (now - r.t0) / 1000);
+      const t = (now - r.t0) / 1000, h = r.hinge;
+      let pose = h && h.held ? hingePose(r.stats, h.hinge, h.spring === undefined ? h.angle : springAngle(h.angle, (now - h.spring) / 1000))
+        : petalPose(r.stats, r.rest, r.groupId, t);
+      if (h && !h.held) pose = blendFromHinge(pose, r.stats, h.hinge, h.angle, t);
       applyPose(r.idx, r.stats, pose, src, pluckBuf, r.at);
       poseWords(r, pose);
       if (pose.done) r.done = true; else any = true;
@@ -652,16 +657,31 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     return [e.clientX - r.left, e.clientY - r.top];
   };
   const onPointerMove = (e: PointerEvent): void => {
-    if (e.buttons !== 0) { tracker.leave(); clearHover(); return; } // dragging is orbit, never a poke
     const [x, y] = pointerPos(e);
+    if (grab) { if (e.pointerId === grab.id) moveGrab(x, y); return; }
+    if (press && Math.hypot(x - press.x, y - press.y) > PULL.slopPx) cancelPress(); // moved first: it is an orbit
+    if (e.buttons !== 0) { tracker.leave(); clearHover(); return; } // dragging is orbit, never a poke
     tracker.move(x, y, e.timeStamp);
     if (!asm.active && hover.move(x, y, e.timeStamp)) clearHover();
   };
-  const onPointerDown = (): void => { pointerDown = true; tracker.leave(); clearHover(); };
-  const onPointerUp = (): void => { pointerDown = false; };
+  // capture phase: runs before OrbitControls, so disabling it here stops the camera from turning
+  const onPointerDown = (e: PointerEvent): void => {
+    const [x, y] = pointerPos(e), id = e.pointerId, hovered = hoverGroup;
+    pointerDown = true; tracker.leave(); cancelPress();
+    if (!e.isPrimary || e.button !== 0) return;
+    if (e.pointerType === 'touch') {
+      press = { x, y, timer: window.setTimeout(() => {
+        press = null;
+        const g = runPick(x, y, 16);
+        if (g !== null) startGrab(g, x, y, id);
+      }, PULL.longPressMs) };
+    } else if (hovered >= 0 && runPick(x, y) === hovered && startGrab(hovered, x, y, id)) return;
+    clearHover();
+  };
+  const onPointerUp = (): void => { pointerDown = false; endGrab(); };
   const onPointerLeave = (): void => { tracker.leave(); clearHover(); };
   canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerdown', onPointerDown, true);
   canvas.addEventListener('pointerleave', onPointerLeave);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
@@ -698,13 +718,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     material.uniforms.uTouchCount.value = brush.count;
   }
 
-  function doPluck(groupId: number): void {
-    if (disposed) return;
-    const res = pluckMgr.pluck(groupId, performance.now()); // throws INVALID_PARAM for unknown / non-petal groups
-    if (res !== 'ok' || !groupIdx || !src) return; // already plucked (idempotent) or the 200 cap is reached
-    const idx = groupIndices(groupIdx, groupId);
-    const flower = groupIdx.flower[groupId];
-    const stats = petalStats(idx, src.positions, src.normals, src.tangents);
+  function restFor(groupId: number, flower: number, stats: ReturnType<typeof petalStats>) {
     const pi = physicsInfo ? physicsInfo[flower] : null;
     const lowest = Number.isFinite(stemMinZ[flower]) ? stemMinZ[flower] : pi ? pi.pivotZ : 0;
     hiddenGroups[groupId] = 1;
@@ -712,7 +726,86 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const pref = restPose(groupId, pi ? pi.pivotX : 0, pi ? pi.pivotY : 0, lowest);
     const taken = pluckedR.map((r) => ({ x: r.rest.x, y: r.rest.y, r: r.stats.radius, top: (r.rest as { top?: number }).top }));
     for (const f of physicsInfo ?? []) if (f) taken.push({ x: f.pivotX, y: f.pivotY, r: 0.04, top: undefined }); // keep clear of stems
-    pluckedR.push({ groupId, idx, stats, rest: settleRest(pref, stats, taken), at: 0, t0: performance.now(), done: false });
+    return settleRest(pref, stats, taken);
+  }
+
+  // ---- Pull to pluck -----------------------------------------------------
+  let grab: { r: PluckedRender; x: number; y: number; id: number; controlsWere: boolean } | null = null;
+  let press: { x: number; y: number; timer: number } | null = null;
+  const cancelPress = (): void => { if (press) clearTimeout(press.timer); press = null; };
+
+  function startGrab(g: number, x: number, y: number, id: number): boolean {
+    if (disposed || grab || asm.active || !groupIdx || !src || hiddenGroups[g]) return false;
+    const idx = groupIndices(groupIdx, g), stats = petalStats(idx, src.positions, src.normals, src.tangents);
+    const flower = groupIdx.flower[g], p = physicsInfo?.[flower];
+    const head: [number, number, number] = p ? [p.headX, p.headY, p.headZ] : [0, 0, 0];
+    const rest = restFor(g, flower, stats);
+    const r: PluckedRender = { groupId: g, idx, stats, rest, at: 0, t0: performance.now(), done: false,
+      hinge: { hinge: makeHinge(idx, src.positions, head, stats.centroid, stats.normal), angle: 0, held: true } };
+    grab = { r, x, y, id, controlsWere: controls.enabled };
+    controls.enabled = false;
+    canvas.setPointerCapture?.(id);
+    canvas.style.cursor = 'grabbing';
+    sway.clear();
+    hiddenGroups[g] = 1;
+    setGroupState(g, 1);
+    pluckedR.push(r);
+    clearHover();
+    rebuildPlucked();
+    pluckAnimating = true;
+    return true;
+  }
+
+  function moveGrab(x: number, y: number): void {
+    const h = grab?.r.hinge;
+    if (!grab || !h || !points || !src) return;
+    const dx = x - grab.x, dy = y - grab.y, px = Math.hypot(dx, dy);
+    if (px < 1) { h.angle = 0; pluckAnimating = true; return; }
+    // screen drag (plus a little toward the camera) -> model direction
+    const e = camera.matrixWorld.elements, c = Math.cos(points.rotation.z), n = Math.sin(points.rotation.z);
+    const wx = (e[0] * dx - e[4] * dy) / px + 0.5 * e[8], wy = (e[1] * dx - e[5] * dy) / px + 0.5 * e[9];
+    const wz = (e[2] * dx - e[6] * dy) / px + 0.5 * e[10];
+    h.hinge = makeHinge(grab.r.idx, src.positions, [h.hinge.base[0], h.hinge.base[1], h.hinge.base[2]], grab.r.stats.centroid,
+      [c * wx + n * wy, c * wy - n * wx, wz]);
+    h.angle = pullAngle(px);
+    pluckAnimating = true;
+    if (px >= PULL.detachPx && pluckMgr.pluck(grab.r.groupId, performance.now()) === 'ok') {
+      h.held = false;
+      grab.r.t0 = performance.now();
+      endGrab();
+    }
+  }
+
+  function endGrab(): void {
+    cancelPress();
+    if (!grab) return;
+    const h = grab.r.hinge;
+    if (h && h.held) { h.spring = performance.now(); pluckAnimating = true; }
+    controls.enabled = grab.controlsWere;
+    canvas.style.cursor = '';
+    grab = null;
+  }
+
+  /** Petals that have sprung back rejoin the flower. */
+  function settleGrabs(now: number): void {
+    const back = pluckedR.filter((r) => r.hinge?.held && r.hinge.spring !== undefined && now - r.hinge.spring >= PULL.springSec * 1000);
+    for (const r of back) {
+      pluckedR.splice(pluckedR.indexOf(r), 1);
+      hiddenGroups[r.groupId] = 0;
+      setGroupState(r.groupId, 0);
+    }
+    if (back.length) rebuildPlucked();
+  }
+
+  function doPluck(groupId: number): void {
+    if (disposed) return;
+    const res = pluckMgr.pluck(groupId, performance.now()); // throws INVALID_PARAM for unknown / non-petal groups
+    if (res !== 'ok' || !groupIdx || !src) return; // already plucked (idempotent) or the 200 cap is reached
+    const idx = groupIndices(groupIdx, groupId);
+    const flower = groupIdx.flower[groupId];
+    const stats = petalStats(idx, src.positions, src.normals, src.tangents);
+    const rest = restFor(groupId, flower, stats);
+    pluckedR.push({ groupId, idx, stats, rest, at: 0, t0: performance.now(), done: false });
     clearHover();
     rebuildPlucked();
   }
@@ -890,6 +983,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       updateAssembly(now);
       updatePlucked(now);
       stepBrush(now);
+      settleGrabs(now);
       if (!asm.active && PLUCK_DWELL_MS >= 0 && hover.tick(now, PLUCK_DWELL_MS)) {
         const [hx, hy] = hover.position;
         const g = runPick(hx, hy);
@@ -897,7 +991,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
           hover.setActive(true, hx, hy);
           hoverGroup = g;
           material.uniforms.uHiGroup.value = g;
-          emitHover({ groupId: g, flowerId: groupIdx.flower[g], x: hx, y: hy });
+          canvas.style.cursor = 'grab'; // the plucking hand is the only hint: no popup
         }
       }
       const cameraMoved = controls.update();
@@ -1218,8 +1312,9 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       cloudData = null;
       lodData = null;
       physicsInfo = null;
+      endGrab();
       canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerdown', onPointerDown, true);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
