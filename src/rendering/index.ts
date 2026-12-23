@@ -75,10 +75,19 @@ const FALLBACK_H = 150;
 /** World-space direction toward the key light (upper front-right of the default view). */
 const KEY_DIR = new THREE.Vector3(0.35, -0.55, 0.75).normalize();
 
-/** A pinching hand; browsers that cannot draw it fall back to the grab cursor. */
-const PINCH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><text x="0" y="26" font-size="28">\u{1F90F}</text></svg>',
-)}") 26 10, grab`;
+/** Cute little hand: open while hovering a petal, pinching one while pulling. Falls back to grab / grabbing. */
+const handCursor = (art: string, fallback: string): string =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${art}</svg>`,
+  )}") 7 9, ${fallback}`;
+const PAW_OPEN = handCursor(
+  '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19 15 Q18 7 11 4.5" stroke="#4a2b45" stroke-width="7.6"/><path d="M16 23 Q7 23 5 15" stroke="#4a2b45" stroke-width="7.6"/><circle cx="20" cy="20" r="8.4" fill="#fff7fb" stroke="#4a2b45" stroke-width="1.6"/><path d="M19 15 Q18 7 11 4.5" stroke="#fff7fb" stroke-width="4.6"/><path d="M16 23 Q7 23 5 15" stroke="#fff7fb" stroke-width="4.6"/></g><rect x="19" y="24.5" width="12" height="6" rx="3" transform="rotate(-42 25 27.5)" fill="#ff9fc0" stroke="#4a2b45" stroke-width="1.5"/><circle cx="17.5" cy="20.5" r="1.6" fill="#ffc2d8"/>',
+  'grab',
+);
+const PAW_PINCH = handCursor(
+  '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 16 Q15 7 8.5 9" stroke="#4a2b45" stroke-width="7.6"/><path d="M16 22 Q8 20 7.5 12" stroke="#4a2b45" stroke-width="7.6"/><circle cx="20" cy="20" r="8.4" fill="#fff7fb" stroke="#4a2b45" stroke-width="1.6"/><path d="M18 16 Q15 7 8.5 9" stroke="#fff7fb" stroke-width="4.6"/><path d="M16 22 Q8 20 7.5 12" stroke="#fff7fb" stroke-width="4.6"/></g><rect x="19" y="24.5" width="12" height="6" rx="3" transform="rotate(-42 25 27.5)" fill="#ff9fc0" stroke="#4a2b45" stroke-width="1.5"/><circle cx="17.5" cy="20.5" r="1.6" fill="#ffc2d8"/><path d="M7.5 10 C1 10 0 4 2 1.5 C6 0.5 10 3 9.5 8 Z" fill="#ff6fa0" stroke="#4a2b45" stroke-width="1.4" stroke-linejoin="round"/>',
+  'grabbing',
+);
 
 export const createRenderer: CreateRenderer = (container: HTMLElement, options: RendererOptions = {}): StudioRenderer => {
   assertModeSupported(options.initialStyle); // before any DOM/GL work: throws NOT_IMPLEMENTED for 'words'
@@ -755,7 +764,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     grab = { r, x, y, id, controlsWere: controls.enabled };
     controls.enabled = false;
     canvas.setPointerCapture?.(id);
-    canvas.style.cursor = PINCH_CURSOR;
+    canvas.style.cursor = PAW_PINCH;
     sway.clear();
     hiddenGroups[g] = 1;
     setGroupState(g, 1);
@@ -1001,7 +1010,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
           hover.setActive(true, hx, hy);
           hoverGroup = g;
           material.uniforms.uHiGroup.value = g;
-          canvas.style.cursor = PINCH_CURSOR; // the plucking hand is the only hint: no popup
+          canvas.style.cursor = PAW_OPEN; // the plucking paw is the only hint: no popup
         }
       }
       const cameraMoved = controls.update();
