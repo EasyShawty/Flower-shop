@@ -2,11 +2,12 @@
  * Tulip (basic): a cup of 6 petals (3 outer, 3 inner), one small centre, a stem and long blade leaves.
  * Deterministic. Part ids match the lily: each petal is its own group, so it can be plucked.
  */
-import { LIMITS, PartId, type FlowerParams, type PointCloud } from '../contracts/types';
+import { PartId, type FlowerParams, type PointCloud } from '../contracts/types';
 import { createRng } from '../utils/rng';
 import { mergePointClouds, transformPointCloud } from '../utils/pointcloud';
 import { PointWriter, TAU, clamp, cross, lerp, madd, normalize, parseHex, mixRgb, scaleRgb, smoothstep, type RGB, type Vec3 } from './math';
 import { leafPalette, petalPalette, stemPalette } from './palette';
+import type { Plan, PlanOptions } from './plan';
 import { gridFor, orientFlip, sampleSurface, type SurfaceFn } from './surface';
 import { makeStem, sampleTube } from './stem';
 
@@ -14,25 +15,37 @@ export const TULIP_PETALS = 6;
 const T_REF = 52_000;
 const FRAC = { petals: 0.68, centre: 0.02, stem: 0.08, leaves: 0.22 };
 
-function planAt(p: FlowerParams, density: number) {
+/** Grid sizes without sampling, so estimatePointCount() and generate() agree. */
+export function planTulip(p: FlowerParams, density: number, opts?: PlanOptions) {
   const T = T_REF * (density / 7) ** 2;
-  const leafFrac = p.leafCount > 0 ? FRAC.leaves : 0;
-  const petal = gridFor(Math.round((T * (FRAC.petals + FRAC.leaves - leafFrac)) / TULIP_PETALS), 0.6);
+  const stemFrac = opts?.stemFrac ?? FRAC.stem;
+  const leafFrac = p.leafCount > 0 ? (opts?.leafFrac ?? FRAC.leaves) : 0;
+  const petal = gridFor(Math.round((T * (1 - FRAC.centre - stemFrac - leafFrac)) / TULIP_PETALS), 0.6);
   const nth = 10;
-  const stem = { nt: Math.max(8, Math.round((T * FRAC.stem) / nth)), nth };
+  const stem = { nt: Math.max(8, Math.round((T * stemFrac) / nth)), nth };
   const leaf = p.leafCount > 0 ? gridFor(Math.max(24, Math.round((T * leafFrac) / p.leafCount)), 0.25) : { ns: 0, nu: 0 };
   const centre = { nt: Math.max(8, Math.round((T * FRAC.centre) / 8)), nth: 8 };
   const total =
     TULIP_PETALS * petal.ns * petal.nu + stem.nt * stem.nth + p.leafCount * leaf.ns * leaf.nu + centre.nt * centre.nth;
-  return { density, total, petal, stem, leaf, centre };
+  return { total, petal, stem, leaf, centre };
 }
+export type TulipPlan = ReturnType<typeof planTulip>;
 
-/** Grid sizes without sampling, so estimatePointCount() and generate() agree. */
-export function planTulip(p: FlowerParams) {
-  let d = p.pointDensity;
-  let plan = planAt(p, d);
-  while (plan.total > LIMITS.maxPoints && d > 0.5) plan = planAt(p, (d *= 0.95));
-  return { ...plan, reduced: d < p.pointDensity };
+/** Head-local z of the middle of the cup, and the 95th percentile petal distance from it (size 1). */
+export function tulipHeadInfo(p: FlowerParams): { radiusUnit: number; centreZ: number } {
+  const centreZ = 0.38;
+  const d: number[] = [];
+  for (let k = 0; k < TULIP_PETALS; k++) {
+    const P = petalSurface(k, p, 0);
+    for (let i = 0; i < 16; i++) {
+      for (let j = 0; j < 16; j++) {
+        const q = P((i + 0.5) / 16, ((j + 0.5) / 16) * 2 - 1);
+        d.push(Math.hypot(q[0], q[1], q[2] - centreZ));
+      }
+    }
+  }
+  d.sort((a, b) => a - b);
+  return { radiusUnit: d[Math.floor(0.95 * d.length)]! * 1.03, centreZ };
 }
 
 /** Head-local petal: +Z is the flower axis. k < 3 outer, k >= 3 inner. */
@@ -54,10 +67,13 @@ function petalSurface(k: number, p: FlowerParams, phi0: number): SurfaceFn {
   };
 }
 
-export function generateTulip(p: FlowerParams, plan: ReturnType<typeof planTulip>): PointCloud {
+export function generateTulip(p: FlowerParams, full: Plan): PointCloud {
+  const plan = full.tulip!;
+  const opts = full.opts;
+  const rs = opts?.stemRadiusScale ?? 1;
   const rng = createRng(p.seed);
   const phi0 = rng.fork('head').range(0, TAU);
-  const stem = makeStem(p.stemHeight, p.stemBend, 0.7);
+  const stem = makeStem(p.stemHeight, p.stemBend, 0.7 * rs);
   const base = parseHex(p.colorPrimary) as RGB;
   const tip = p.colorSecondary ? (parseHex(p.colorSecondary) as RGB) : base;
   const tone = petalPalette(base);
@@ -115,12 +131,14 @@ export function generateTulip(p: FlowerParams, plan: ReturnType<typeof planTulip
     const lw = new PointWriter(p.leafCount * plan.leaf.ns * plan.leaf.nu);
     lw.part = PartId.Leaf;
     for (let i = 0; i < p.leafCount; i++) {
-      const t = 0.04 + (0.3 * i) / p.leafCount;
-      const psi = phi0 + i * 2.4;
+      // bouquet: leaves sit on the upper stem, shorter, and point away from the middle (+X)
+      const outward = opts?.leaf?.outward === true;
+      const t = (outward ? 0.55 : 0.04) + (0.3 * i) / p.leafCount;
+      const psi = outward ? (i - (p.leafCount - 1) / 2) * 0.7 : phi0 + i * 2.4;
       const out: Vec3 = [Math.cos(psi), Math.sin(psi), 0];
       const side = normalize(cross([0, 0, 1], out));
       const O = madd(stem.C(t), out, stem.radius(t) * 0.8);
-      const L = p.stemHeight * (0.8 - 0.08 * i);
+      const L = p.stemHeight * (outward ? 0.3 : 0.8 - 0.08 * i);
       const P: SurfaceFn = (s, u) => {
         const sc = clamp(s, 0, 1);
         const lat = u * 0.14 * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(sc, 0.7))), 0.8);
@@ -141,7 +159,7 @@ export function generateTulip(p: FlowerParams, plan: ReturnType<typeof planTulip
 
   const all = mergePointClouds(clouds);
   all.flowerIds = new Uint16Array(all.count);
-  const az = rng.fork('plant').range(0, TAU);
+  const az = opts?.azimuth ?? rng.fork('plant').range(0, TAU);
   const c = Math.cos(az) * p.size;
   const s = Math.sin(az) * p.size;
   return transformPointCloud(all, [c, s, 0, 0, -s, c, 0, 0, 0, 0, p.size, 0, 0, 0, 0, 1]);

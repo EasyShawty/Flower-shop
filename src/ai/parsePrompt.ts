@@ -67,7 +67,7 @@ function findTarget(t: readonly string[], from: number): Target | null {
     if (L.PETAL_WORDS.has(w)) return { kind: 'petal', j };
     if (L.LEAF_WORDS.has(w)) return { kind: 'leaf', j };
     if (L.STEM_WORDS.has(w)) return { kind: 'stem', j };
-    if (L.ROSE_WORDS.has(w) || L.LILY_WORDS.has(w) || L.GENERIC_FLOWER_WORDS.has(w)) return { kind: 'flower', j };
+    if (L.ROSE_WORDS.has(w) || L.LILY_WORDS.has(w) || L.TULIP_WORDS.has(w) || L.GENERIC_FLOWER_WORDS.has(w)) return { kind: 'flower', j };
   }
   return null;
 }
@@ -136,9 +136,9 @@ function parseInner(input: string, d: InterpreterDefaults): ParseResult {
   let singleWord = false;
   let bouquetWord = false;
   t.forEach((w, i) => {
-    const k: FlowerKind | null = L.ROSE_WORDS.has(w) ? 'rose' : L.LILY_WORDS.has(w) ? 'lily' : null;
+    const k: FlowerKind | null = L.ROSE_WORDS.has(w) ? 'rose' : L.LILY_WORDS.has(w) ? 'lily' : L.TULIP_WORDS.has(w) ? 'tulip' : null;
     if (k) {
-      if (kind && kind !== k) warnings.push(`Both rose and lily were mentioned; using ${kind}.`);
+      if (kind && kind !== k) warnings.push(`Several flowers were mentioned; using ${kind}.`);
       else if (!kind) { kind = k; matched++; }
       mark(i);
     }

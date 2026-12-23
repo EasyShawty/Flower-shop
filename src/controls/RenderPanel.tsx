@@ -1,11 +1,9 @@
 /** Render settings. Changes go straight to the renderer through updateStyle. */
-import { useState } from 'react';
 import type { RenderMode, RenderQuality, RenderStats, RenderStyle, StudioRenderer } from '../contracts/types';
 import { QUALITY_OPTIONS, RENDER_MODE_OPTIONS, RENDER_RANGES, LOAD_STYLE_OPTIONS } from './constants';
 import { ButtonField, CheckField, ColorField, RadioGroup, Section, SelectField, SliderField } from './fields';
 import { autoQualityLabel } from './quality';
 import { WordsPanel } from './WordsPanel';
-import { runRendererAction } from './quiet';
 
 /** Render mode, with the word controls directly under it in Words mode. */
 export function RenderModeControl(props: {
@@ -34,17 +32,12 @@ export function RenderPanel(props: {
   reportError: (e: unknown) => void;
 }) {
   const { style: s, updateStyle, renderer } = props;
-  const [note, setNote] = useState<string | null>(null);
-
   const replay = () => {
-    if (!renderer) return;
-    const out = runRendererAction(
-      () => renderer.playAssembly(),
-      'Assembly replay is not available in this renderer yet.',
-    );
-    if (out.ok) setNote(null);
-    else if (out.quiet) setNote(out.message);
-    else props.reportError(out.error);
+    try {
+      renderer?.playAssembly();
+    } catch (err) {
+      props.reportError(err);
+    }
   };
 
   const qualityOptions = QUALITY_OPTIONS.map((o) => ({
@@ -76,9 +69,6 @@ export function RenderPanel(props: {
         onChange={(assembly) => updateStyle({ assembly })}
       />
       <ButtonField label="Replay assembly" onClick={replay} />
-      <div aria-live="polite" className="ctl-hint">
-        {note ?? ''}
-      </div>
       <SliderField
         label="Point size"
         value={s.pointSize}
@@ -107,13 +97,14 @@ export function RenderPanel(props: {
         checked={s.autoRotate}
         onChange={(autoRotate) => updateStyle({ autoRotate })}
       />
-      <SliderField
+      {s.autoRotate && (
+        <SliderField
         label="Rotation speed"
         value={s.autoRotateSpeed}
         range={RENDER_RANGES.autoRotateSpeed}
-        disabled={!s.autoRotate}
         onChange={(autoRotateSpeed) => updateStyle({ autoRotateSpeed })}
       />
+      )}
       <ButtonField label="Reset camera" onClick={props.resetCamera} />
     </Section>
   );

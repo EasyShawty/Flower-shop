@@ -15,8 +15,9 @@ export const VAGUE_WORDS = set('few several many lots lot plenty');
 
 export const ROSE_WORDS = set('rose roses');
 export const LILY_WORDS = set('lily lilies lilly lillies');
+export const TULIP_WORDS = set('tulip tulips');
 export const GENERIC_FLOWER_WORDS = set('flower flowers blooms blossoms');
-export const PLURAL_FLOWER_WORDS = set('roses lilies lillies flowers blooms blossoms');
+export const PLURAL_FLOWER_WORDS = set('roses lilies lillies tulips flowers blooms blossoms');
 export const BOUQUET_WORDS = set('bouquet bunch bundle arrangement posy nosegay cluster');
 export const SINGLE_WORDS = set('single lone solo');
 export const PETAL_WORDS = set('petal petals tepal tepals');

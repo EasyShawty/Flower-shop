@@ -185,8 +185,7 @@ export function decodeShare(encoded: string, d: ShareDefaults): SharedState | nu
           spread: snap(isNum(b.spread) ? b.spread : base.spread, PARAM_RANGES.spread),
           heightVariation: snap(isNum(b.heightVariation) ? b.heightVariation : base.heightVariation, PARAM_RANGES.heightVariation),
           colorVariation: snap(isNum(b.colorVariation) ? b.colorVariation : base.colorVariation, PARAM_RANGES.colorVariation),
-          // Tulip bouquets do not exist yet.
-          template: flowerIn(isObj(b.template) && b.template.kind === 'tulip' ? { ...b.template, kind: 'rose' } : b.template, base.template.kind, d),
+          template: flowerIn(b.template, base.template.kind, d),
         },
       };
       // Missing ones stay missing (identical round trip).

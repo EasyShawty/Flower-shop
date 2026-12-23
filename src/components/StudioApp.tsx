@@ -9,8 +9,8 @@ import { useEffect, useRef, useState } from 'react';
 import { HelpCard } from '../controls/HelpCard';
 import { getSafeStorage, rememberHelpDismissed, shouldShowHelp } from '../controls/help';
 import { escAction, uiKeyAction } from '../controls/keys';
-import { NOTICE_MS } from '../controls/constants';
-import { canRestore, runRendererAction } from '../controls/quiet';
+import { ShareButton } from '../controls/SharePanel';
+import { canRestore } from '../controls/quiet';
 import { parseShareHash } from '../controls/shareLink';
 import type { StudioDeps } from '../contracts/types';
 import { ControlsPanel } from './ControlsPanel';
@@ -30,7 +30,6 @@ export function StudioApp(props: { deps: StudioDeps }) {
     return shared ? { request: shared.request, style: shared.style } : undefined;
   });
   const studio = useStudioState(props.deps, initial);
-  const [notice, setNotice] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
@@ -49,20 +48,15 @@ export function StudioApp(props: { deps: StudioDeps }) {
     helpButtonRef.current?.focus();
   };
 
-  useEffect(() => {
-    if (!notice) return;
-    const id = window.setTimeout(() => setNotice(null), NOTICE_MS);
-    return () => window.clearTimeout(id);
-  }, [notice]);
-
   // Plucking itself (press and pull) is the renderer's job; the UI only offers to put petals back.
   const restorePetals = () => {
     const r = studio.renderer;
     if (!r) return;
-    const out = runRendererAction(() => r.restorePlucked(), 'Restoring petals is not available yet.');
-    if (out.ok) return;
-    if (out.quiet) setNotice(out.message);
-    else studio.reportError(out.error);
+    try {
+      r.restorePlucked();
+    } catch (err) {
+      studio.reportError(err);
+    }
   };
 
   // Drawer focus: opening moves focus into the panel, closing returns it to the toggle.
@@ -151,6 +145,7 @@ export function StudioApp(props: { deps: StudioDeps }) {
           >
             <span aria-hidden="true">?</span>
           </button>
+          <ShareButton request={studio.request} style={studio.style} />
           <button
             ref={toggleRef}
             type="button"
@@ -208,14 +203,8 @@ export function StudioApp(props: { deps: StudioDeps }) {
 
         {canRestore(stats) && (
           <button type="button" className="ctl-btn studio-restore" onClick={restorePetals}>
-            Restore petals
+            {stats?.plucked ? 'Restore petals' : 'Restore ribbon'}
           </button>
-        )}
-
-        {notice && (
-          <div className="studio-notice" role="status">
-            {notice}
-          </div>
         )}
 
         {helpOpen && <HelpCard onClose={closeHelp} />}

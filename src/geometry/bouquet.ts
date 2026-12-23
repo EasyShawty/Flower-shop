@@ -29,6 +29,7 @@ import { petalCfg } from './petal';
 import { planFlower, type Plan, type PlanOptions } from './plan';
 import { generateRose } from './rose';
 import { generateLily, lilyHeadInfo } from './lily';
+import { generateTulip, tulipHeadInfo } from './tulip';
 import { createSurface } from './surface';
 import { WRAP_DEFAULTS, WRAP_SHARE, buildWrap } from './wrap';
 
@@ -147,12 +148,14 @@ export function headRadiusUnit(p: FlowerParams): number {
   return samples[samples.length - 1][0] * RADIUS_SLACK;
 }
 
-/** Head radius (size 1) and head-local z of the head centre, for either flower kind. */
+/** Head radius (size 1) and head-local z of the head centre, for any flower kind. */
 export function headInfo(p: FlowerParams): { radiusUnit: number; centreZ: number } {
+  if (p.kind === 'tulip') return tulipHeadInfo(p);
   return p.kind === 'lily' ? lilyHeadInfo(p) : { radiusUnit: headRadiusUnit(p), centreZ: CENTRE_Z };
 }
 
 export function generateFlower(p: FlowerParams, plan: Plan): PointCloud {
+  if (p.kind === 'tulip') return generateTulip(p, plan);
   return p.kind === 'lily' ? generateLily(p, plan) : generateRose(p, plan);
 }
 

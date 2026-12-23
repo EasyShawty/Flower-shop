@@ -43,6 +43,11 @@ export const STUDIO_CSS = `
   display: none; min-height: 36px; padding: 0 16px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--glass); color: inherit; font: inherit; cursor: pointer;
 }
+.studio-share { width: auto; margin: 0; min-height: 36px; background: var(--glass); }
+.studio-share-manual {
+  position: absolute; top: calc(100% + 8px); right: 0; display: flex; gap: 6px; width: min(300px, 80vw);
+}
+.studio-share-manual input { flex: 1; min-width: 0; }
 .studio-error {
   position: absolute; left: 14px; bottom: 14px; z-index: 5; max-width: min(520px, calc(100% - var(--panel-w) - 52px));
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: 12px;
@@ -233,8 +238,9 @@ export const STUDIO_CSS = `
   .studio-corner, .studio-root.is-panel-collapsed .studio-corner { right: 12px; }
   .studio-restore, .studio-root.is-panel-collapsed .studio-restore { right: 12px; }
   .studio-error { left: 10px; right: 10px; max-width: none; }
-  .studio-hud { max-width: calc(100% - 190px); }
-  .studio-busy { top: 46px; left: 14px; transform: none; }
+  /* the three corner buttons need the whole top row on phones */
+  .studio-hud { top: 64px; max-width: calc(100% - 28px); }
+  .studio-busy { top: 92px; left: 14px; transform: none; }
   .studio-panel {
     position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 54vh; max-height: 54dvh;
     border-radius: 22px 22px 0 0; border-width: 1px 0 0;

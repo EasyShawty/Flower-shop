@@ -173,7 +173,7 @@ describe('unknown words', () => {
     expectValid(r);
   });
   it('unsupported flowers are reported, not guessed', () => {
-    expect(parse('three tulips').warnings.join(' ')).toMatch(/tulips/);
+    expect(parse('three peonies').warnings.join(' ')).toMatch(/peonies/);
   });
 });
 

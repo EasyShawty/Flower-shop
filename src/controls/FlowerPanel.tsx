@@ -11,19 +11,14 @@ export function FlowerTypeControl(props: {
   onKind: (kind: FlowerKind) => void;
   /** False when the engine does not support lilies yet: the Lily option is disabled. */
   lilyEnabled?: boolean;
-  /** Tulips cannot be put in a bouquet yet. */
-  inBouquet?: boolean;
 }) {
   return (
     <RadioGroup<FlowerKind>
       legend="Flower type"
       value={props.flower.kind}
-      options={FLOWER_KIND_OPTIONS.map((o) =>
-        o.value === 'tulip' && props.inBouquet
-          ? { ...o, disabled: true, title: 'Tulips come as single flowers for now.' }
-          : o.value === 'lily' && props.lilyEnabled === false && props.flower.kind !== 'lily'
-          ? { ...o, disabled: true, title: 'Lily is not available in this engine yet.' }
-          : o,
+      // a kind the engine cannot make is left out rather than greyed out
+      options={FLOWER_KIND_OPTIONS.filter(
+        (o) => o.value !== 'lily' || props.lilyEnabled !== false || props.flower.kind === 'lily',
       )}
       onChange={props.onKind}
     />
@@ -43,14 +38,14 @@ export function FlowerShapeControls(props: {
   return (
     <>
       <SeedField value={props.seed} onChange={props.onSeed} onRandomise={props.onRandomiseSeed} />
-      <SliderField
+      {f.kind === 'rose' && (
+        <SliderField
         label="Petal count"
         value={f.petalCount}
         range={PARAM_RANGES.petalCount}
-        disabled={f.kind !== 'rose'}
-        hint={f.kind === 'rose' ? undefined : f.kind === 'lily' ? 'Lilies always have 6 tepals.' : 'Tulips always have 6 petals.'}
         onChange={(petalCount) => set({ petalCount })}
       />
+      )}
       <SliderField
         label="Petal curl"
         value={f.petalCurl}

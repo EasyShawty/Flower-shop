@@ -116,7 +116,7 @@ describe('garbage and oversized hashes are ignored', () => {
     const hash = '#s=' + b64({
       v: 1, extra: 'ignored',
       r: { t: 'b', b: { seed: 'nope', count: 99, spread: 7, heightVariation: -3, colorVariation: null, bogus: 1,
-        template: { kind: 'tulip', seed: 5.9, petalCount: 999, petalCurl: 'x', openness: -5, size: NaN, stemHeight: 1e9,
+        template: { kind: 'daisy', seed: 5.9, petalCount: 999, petalCurl: 'x', openness: -5, size: NaN, stemHeight: 1e9,
           colorPrimary: 'red', colorLeaf: '#ABCDEF', colorCentre: 12, colorSecondary: 'blue', hack: '<script>' } } },
       s: { mode: 'hologram', background: 'white', pointSize: 99, lighting: -1, depthFade: 'x', asciiCellPx: 1000,
         asciiColor: 'rainbow', quality: 'ultra', physics: 'yes', assembly: 1, autoRotate: false, camera: [1, 2, 3] },

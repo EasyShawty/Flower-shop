@@ -289,6 +289,8 @@ export interface RenderStats {
   pointsDrawn?: number;
   /** Added in 1.2. Petals currently plucked off. */
   plucked?: number;
+  /** True while the bouquet ribbon has been pulled off. */
+  ribbonOff?: boolean;
 }
 
 /** Added in 1.2. How long the pointer must rest on a petal before the pluck offer appears. */

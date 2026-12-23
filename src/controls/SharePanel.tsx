@@ -5,7 +5,7 @@ import { COPIED_MS } from './constants';
 import { ButtonField, Section } from './fields';
 import { buildShareUrl } from './shareLink';
 
-export function ShareLink(props: { request: GenerationRequest; style: RenderStyle }) {
+function useCopyLink(props: { request: GenerationRequest; style: RenderStyle }) {
   const [copied, setCopied] = useState(false);
   const [manualUrl, setManualUrl] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -42,6 +42,29 @@ export function ShareLink(props: { request: GenerationRequest; style: RenderStyl
     }
   }
 
+  return { copied, manualUrl, inputRef, copy, dismiss: () => setManualUrl(null) };
+}
+
+/** Always-visible button on the main screen. */
+export function ShareButton(props: { request: GenerationRequest; style: RenderStyle }) {
+  const { copied, manualUrl, inputRef, copy, dismiss } = useCopyLink(props);
+  return (
+    <>
+      <button type="button" className="ctl-btn studio-share" onClick={() => void copy()}>
+        <span aria-live="polite">{copied ? 'Copied' : 'Share'}</span>
+      </button>
+      {manualUrl && (
+        <div className="studio-share-manual">
+          <input ref={inputRef} type="text" readOnly aria-label="Copy this link" value={manualUrl} />
+          <button type="button" className="ctl-btn" onClick={dismiss}>Close</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ShareLink(props: { request: GenerationRequest; style: RenderStyle }) {
+  const { copied, manualUrl, inputRef, copy } = useCopyLink(props);
   return (
     <Section title="Share">
       <ButtonField label={copied ? 'Copied' : 'Copy link'} onClick={() => void copy()} />

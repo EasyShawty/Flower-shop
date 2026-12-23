@@ -10,6 +10,12 @@ export interface InterpreterDefaults {
 }
 
 function flower(kind: FlowerKind): FlowerParams {
+  if (kind === 'tulip') {
+    return {
+      ...flower('lily'), kind, openness: 0.35, leafCount: 2,
+      colorPrimary: '#e8344e', colorSecondary: '#ffb03a', colorCentre: '#3b2a20',
+    };
+  }
   return kind === 'rose'
     ? {
         kind: 'rose', seed: 1, petalCount: 24, petalCurl: 1, openness: 0.6, size: 1,

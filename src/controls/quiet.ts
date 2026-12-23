@@ -22,4 +22,5 @@ export function runRendererAction(action: () => void, unavailableMessage: string
 }
 
 /** The "Restore petals" button shows only while petals are plucked. */
-export const canRestore = (stats: { plucked?: number } | null | undefined): boolean => (stats?.plucked ?? 0) > 0;
+export const canRestore = (stats: { plucked?: number; ribbonOff?: boolean } | null | undefined): boolean =>
+  (stats?.plucked ?? 0) > 0 || stats?.ribbonOff === true;

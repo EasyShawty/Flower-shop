@@ -79,8 +79,8 @@ describe('no horizontal scroll at 390 and 768 px (CSS text)', () => {
   });
   it('HUD is kept clear of the corner buttons and the busy pill moves below it on phones', () => {
     expect(rulesFor(STUDIO_CSS, '.studio-hud')).toMatch(/max-width:\s*calc\(100% - \d+px\)/);
-    expect(rulesFor(PHONE, '.studio-hud')).toMatch(/max-width:\s*calc\(100% - 190px\)/);
-    expect(rulesFor(PHONE, '.studio-busy')).toMatch(/top:\s*46px/);
+    expect(rulesFor(PHONE, '.studio-hud')).toMatch(/top:\s*64px/);
+    expect(rulesFor(PHONE, '.studio-busy')).toMatch(/top:\s*92px/);
     expect(rulesFor(PHONE, '.studio-busy')).toMatch(/transform:\s*none/);
   });
 });

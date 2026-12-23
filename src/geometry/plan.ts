@@ -10,6 +10,7 @@ import { SEPAL_COUNT, petalCfg, sepalCfg } from './petal';
 import { gridFor, createSurface, type SurfaceCfg } from './surface';
 import { makeStem } from './stem';
 import { planLily } from './lily';
+import { planTulip, type TulipPlan } from './tulip';
 
 /** Total points of a default-proportion rose at pointDensity 7; scales with density^2. */
 const T_REF = 52_000;
@@ -49,10 +50,19 @@ export interface Plan {
   leaves: LeafPlan[];
   centre: number;
   opts?: PlanOptions;
+  /** Set for tulips only; the grids above are then unused. */
+  tulip?: TulipPlan;
 }
 
 export function planFlower(p: FlowerParams, density: number, opts?: PlanOptions): Plan {
   if (p.kind === 'lily') return planLily(p, density, opts);
+  if (p.kind === 'tulip') {
+    const tulip = planTulip(p, density, opts);
+    return {
+      density, reduced: false, total: tulip.total, phi0: 0, petals: [], sepals: [],
+      stem: tulip.stem, leaves: [], centre: 0, opts, tulip,
+    };
+  }
   const T = T_REF * (density / 7) ** 2;
   const rng = createRng(p.seed);
   const phi0 = rng.fork('head').range(0, TAU);

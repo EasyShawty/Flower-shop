@@ -28,7 +28,6 @@ import { PointEstimate } from '../controls/PointEstimate';
 import { PromptBar } from '../controls/PromptBar';
 import { RenderModeControl, RenderPanel } from '../controls/RenderPanel';
 import { ShareLink } from '../controls/SharePanel';
-import { UploadCard } from '../controls/UploadCard';
 import { ButtonField, Fold, RadioGroup, Section } from '../controls/fields';
 import { applyPreset, isMixed, setMixed, type ColourPreset } from '../controls/presets';
 import { createRng, randomizeRequest } from '../controls/randomize';
@@ -86,11 +85,7 @@ export function ControlsPanel(props: {
           type: 'bouquet',
           bouquet: (() => {
             const d = geometry.defaultBouquetParams();
-            return { ...d, seed: prev.flower.seed, template:
-              prev.flower.kind === 'tulip'
-                ? { ...prev.flower, kind: 'rose', petalCount: d.template.petalCount, pointDensity: d.template.pointDensity }
-                : { ...prev.flower, pointDensity: d.template.pointDensity },
-            };
+            return { ...d, seed: prev.flower.seed, template: { ...prev.flower, pointDensity: d.template.pointDensity } };
           })(),
         };
       }
@@ -156,7 +151,6 @@ export function ControlsPanel(props: {
           <FlowerTypeControl
             flower={flower}
             lilyEnabled={lilyEnabled}
-            inBouquet={request.type === 'bouquet'}
             onKind={(kind) =>
               editFlower((f) =>
                 f.kind === kind ? f : { ...geometry.defaultFlowerParams(kind), seed: f.seed, pointDensity: f.pointDensity },
@@ -257,9 +251,6 @@ export function ControlsPanel(props: {
             <Fold title="Save and share">
               <ExportPanel renderer={studio.renderer} reportError={studio.reportError} />
               <ShareLink request={studio.request} style={studio.style} />
-            </Fold>
-            <Fold title="Photo to flower (coming soon)">
-              <UploadCard />
             </Fold>
             </div>
           </details>

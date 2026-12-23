@@ -1098,6 +1098,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         resolutionScale: renderScale,
         pointsDrawn: style.mode === 'words' ? (wordData ? wordData.inst.count : 0) : style.mode === 'points' ? pointsDrawn : cloudData ? cloudData.count : 0,
         plucked: pluckMgr.count,
+        ribbonOff: material.uniforms.uRibbonGone.value > 0,
       };
       frames = 0;
       statsStart = now;

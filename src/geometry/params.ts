@@ -120,8 +120,8 @@ export function sanitizeFlower(input: unknown, path: string): { params: FlowerPa
     return { params: null, issues };
   }
   const kind = input.kind;
-  if (kind !== 'rose' && kind !== 'lily') {
-    issues.push({ path: `${path}.kind`, message: `must be 'rose' or 'lily'.`, severity: 'error' });
+  if (kind !== 'rose' && kind !== 'lily' && kind !== 'tulip') {
+    issues.push({ path: `${path}.kind`, message: `must be 'rose', 'lily' or 'tulip'.`, severity: 'error' });
   }
   const R = PARAM_RANGES;
   const seed = readNumber(input, 'seed', path, issues, null, true);
