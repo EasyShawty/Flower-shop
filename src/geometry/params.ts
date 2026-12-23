@@ -193,6 +193,30 @@ export function sanitizeRequest(input: unknown): { request: SanitizedRequest | n
   const ribbonColor = readColour(b, 'ribbonColor', 'bouquet', issues, true);
   const t = sanitizeFlower(b.template, 'bouquet.template');
   issues.push(...t.issues);
+  let mix: BouquetParams['mix'];
+  let looks: BouquetParams['looks'];
+  if (b.mix !== undefined) {
+    const raw = b.mix;
+    if (!isObj(raw)) issues.push({ path: 'bouquet.mix', message: 'must be an object.', severity: 'error' });
+    else {
+      mix = {};
+      for (const k of ['rose', 'lily', 'tulip'] as const) {
+        if (raw[k] !== undefined) mix[k] = readNumber(raw, k, 'bouquet.mix', issues, { min: 0, max: R.bouquetCount.max }, true);
+      }
+    }
+  }
+  if (isObj(b.looks)) {
+    looks = {};
+    for (const k of ['rose', 'lily', 'tulip'] as const) {
+      const raw = b.looks[k];
+      if (!isObj(raw)) continue;
+      const path = `bouquet.looks.${k}`;
+      const colorPrimary = readColour(raw, 'colorPrimary', path, issues, false) as string;
+      const colorCentre = readColour(raw, 'colorCentre', path, issues, false) as string;
+      const colorSecondary = readColour(raw, 'colorSecondary', path, issues, true);
+      looks[k] = { colorPrimary, colorCentre, ...(colorSecondary === undefined ? {} : { colorSecondary }) };
+    }
+  }
   if (issues.some((i) => i.severity === 'error') || !t.params) return { request: null, issues };
   return {
     request: {
@@ -204,6 +228,8 @@ export function sanitizeRequest(input: unknown): { request: SanitizedRequest | n
         heightVariation,
         colorVariation,
         template: t.params,
+        ...(mix === undefined ? {} : { mix }),
+        ...(looks === undefined ? {} : { looks }),
         ...(wrap === undefined ? {} : { wrap: wrap as 'paper' | 'none' }),
         ...(wrapColor === undefined ? {} : { wrapColor }),
         ...(ribbonColor === undefined ? {} : { ribbonColor }),

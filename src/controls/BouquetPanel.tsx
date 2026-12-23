@@ -1,6 +1,8 @@
 /** Bouquet settings (the template is edited in FlowerPanel). Ranges come from PARAM_RANGES. */
 import { PARAM_RANGES, type BouquetParams } from '../contracts/types';
 import { RadioGroup, Section, SliderField } from './fields';
+import { FLOWER_KIND_OPTIONS } from './constants';
+import { mixCounts, stepKind } from './mix';
 
 export function BouquetPanel(props: {
   bouquet: BouquetParams;
@@ -33,6 +35,43 @@ export function BouquetPanel(props: {
         range={PARAM_RANGES.colorVariation}
         onChange={(colorVariation) => onChange({ colorVariation })}
       />
+    </Section>
+  );
+}
+
+/** One "− n +" row per flower type. */
+export function MixPanel(props: { bouquet: BouquetParams; max: number; onChange: (b: BouquetParams) => void }) {
+  const { bouquet: b, max, onChange } = props;
+  const total = Math.min(b.count, max);
+  const counts = mixCounts(b, total);
+  return (
+    <Section title="Flowers in the bouquet">
+      {FLOWER_KIND_OPTIONS.map(({ value, label }) => (
+        <div key={value} className="ctl-row" role="group" aria-label={label}>
+          <span>{label}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="ctl-btn"
+              aria-label={`Remove a ${value}`}
+              disabled={counts[value] === 0 || total <= 1}
+              onClick={() => onChange(stepKind(b, value, -1, max))}
+            >
+              −
+            </button>
+            <span aria-live="polite">{counts[value]}</span>
+            <button
+              type="button"
+              className="ctl-btn"
+              aria-label={`Add a ${value}`}
+              disabled={total >= max}
+              onClick={() => onChange(stepKind(b, value, 1, max))}
+            >
+              +
+            </button>
+          </span>
+        </div>
+      ))}
     </Section>
   );
 }

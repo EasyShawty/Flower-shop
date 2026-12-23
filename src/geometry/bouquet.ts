@@ -21,7 +21,7 @@
  *  - Leaves only on the upper stem, fewer, ~75% size, pointing outward; stems are slimmer (x0.6) and get
  *    a smaller point share; the freed budget goes to the petals.
  */
-import { LIMITS, StudioError, type BouquetParams, type FlowerParams, type PointCloud } from '../contracts/types';
+import { LIMITS, StudioError, type BouquetParams, type FlowerKind, type FlowerParams, type PointCloud } from '../contracts/types';
 import { createRng } from '../utils/rng';
 import { mergePointClouds, transformPointCloud } from '../utils/pointcloud';
 import { GOLDEN, TAU, clamp, cross, lerp, normalize, parseHex, smoothstep, type RGB, type Vec3 } from './math';
@@ -31,6 +31,7 @@ import { generateRose } from './rose';
 import { generateLily, lilyHeadInfo } from './lily';
 import { generateTulip, tulipHeadInfo } from './tulip';
 import { createSurface } from './surface';
+import { defaultFlowerParams } from './params';
 import { WRAP_DEFAULTS, WRAP_SHARE, buildWrap } from './wrap';
 
 // --------------------------------------------------------------------------- colour jitter
@@ -78,11 +79,51 @@ function jitterHex(hex: string, dh: number, dl: number, ds: number): string {
   return toHex(hslToRgb([(h + dh + 1) % 1, clamp(s + ds, 0, 1), clamp(l + dl, 0.08, 0.92)]));
 }
 
+export const FLOWER_KINDS: readonly FlowerKind[] = ['rose', 'lily', 'tulip'];
+
+/** The kind of each of the `count` flowers: the mixed types take turns, any extra are the template's. */
+export function bouquetKinds(b: BouquetParams): FlowerKind[] {
+  const left = FLOWER_KINDS.map((k) => b.mix?.[k] ?? 0);
+  const out: FlowerKind[] = [];
+  while (out.length < b.count && left.some((v) => v > 0)) {
+    FLOWER_KINDS.forEach((k, i) => {
+      if (left[i] > 0 && out.length < b.count) {
+        out.push(k);
+        left[i]--;
+      }
+    });
+  }
+  while (out.length < b.count) out.push(b.template.kind);
+  return out;
+}
+
+/** The template as a flower of `kind`: shared size and density, that type's own shape and colours. */
+export function templateFor(b: BouquetParams, kind: FlowerKind): FlowerParams {
+  if (kind === b.template.kind) return b.template;
+  const d = defaultFlowerParams(kind === 'tulip' ? 'lily' : kind);
+  const own = kind === 'tulip' ? { ...d, openness: 0.35, colorPrimary: '#e8344e', colorSecondary: '#ffb03a', colorCentre: '#3b2a20' } : d;
+  const look = b.looks?.[kind] ?? own;
+  const f: FlowerParams = {
+    ...b.template,
+    kind,
+    petalCount: own.petalCount,
+    petalCurl: own.petalCurl,
+    openness: own.openness,
+    colorPrimary: look.colorPrimary,
+    colorCentre: look.colorCentre,
+  };
+  delete f.colorSecondary;
+  if (look.colorSecondary) f.colorSecondary = look.colorSecondary;
+  return f;
+}
+
 /** Per-flower params before layout: template + forked seed + hue/lightness jitter. */
 function baseFlowers(b: BouquetParams): FlowerParams[] {
   const root = createRng(b.seed);
   const out: FlowerParams[] = [];
+  const kinds = bouquetKinds(b);
   for (let i = 0; i < b.count; i++) {
+    const t = templateFor(b, kinds[i]);
     const r = root.fork(`flower-${i}`);
     const cr = r.fork('colour');
     const cv = b.colorVariation;
@@ -90,9 +131,9 @@ function baseFlowers(b: BouquetParams): FlowerParams[] {
     const dl0 = cr.next() * 2 - 1;
     const dl = dl0 * (dl0 > 0 ? 0.05 : 0.14) * cv; // deepen freely, lighten only a little
     const ds = (cr.next() * 2 - 1) * 0.1 * cv;
-    const f: FlowerParams = { ...b.template, seed: r.fork('seed').int(0, 0x7fffffff) };
-    f.colorPrimary = jitterHex(b.template.colorPrimary, dh, dl, ds);
-    if (b.template.colorSecondary) f.colorSecondary = jitterHex(b.template.colorSecondary, dh, dl, ds);
+    const f: FlowerParams = { ...t, seed: r.fork('seed').int(0, 0x7fffffff) };
+    f.colorPrimary = jitterHex(t.colorPrimary, dh, dl, ds);
+    if (t.colorSecondary) f.colorSecondary = jitterHex(t.colorSecondary, dh, dl, ds);
     out.push(f);
   }
   return out;

@@ -13,7 +13,9 @@ import type {
 } from '../contracts/types';
 import { LIMITS } from '../contracts/types';
 import { REQUEST_TYPE_OPTIONS, SEED_MAX, UNDO_TOAST_MS } from '../controls/constants';
-import { BouquetPanel, WrapPanel } from '../controls/BouquetPanel';
+import { editTemplate, withCount } from '../controls/mix';
+import { maxFlowers } from '../controls/flowerCount';
+import { BouquetPanel, MixPanel, WrapPanel } from '../controls/BouquetPanel';
 import { ExamplesGallery } from '../controls/ExamplesGallery';
 import { ExportPanel } from '../controls/ExportPanel';
 import {
@@ -58,12 +60,17 @@ export function ControlsPanel(props: {
     setRequest((prev) =>
       prev.type === 'flower'
         ? { type: 'flower', flower: fn(prev.flower) }
-        : { type: 'bouquet', bouquet: { ...prev.bouquet, template: fn(prev.bouquet.template) } },
+        : { type: 'bouquet', bouquet: editTemplate(prev.bouquet, fn(prev.bouquet.template)) },
     );
 
   const editBouquet = (patch: Partial<BouquetParams>) =>
     setRequest((prev) =>
-      prev.type === 'bouquet' ? { type: 'bouquet', bouquet: { ...prev.bouquet, ...patch } } : prev,
+      prev.type === 'bouquet'
+        ? {
+            type: 'bouquet',
+            bouquet: { ...(patch.count === undefined ? { ...prev.bouquet, ...patch } : withCount(prev.bouquet, patch.count)) },
+          }
+        : prev,
     );
 
   // In bouquet mode the seed is written to both the bouquet and its template flower.
@@ -164,6 +171,14 @@ export function ControlsPanel(props: {
             onChange={switchType}
           />
         </Section>
+
+        {request.type === 'bouquet' && (
+          <MixPanel
+            bouquet={request.bouquet}
+            max={maxFlowers(studio.style.mode)}
+            onChange={(bouquet) => setRequest({ type: 'bouquet', bouquet })}
+          />
+        )}
 
         {flower.kind === 'lily' && (
           <Section title="Lily variety">

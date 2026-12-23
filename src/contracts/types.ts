@@ -160,6 +160,9 @@ export interface FlowerParams {
   pointDensity: number;
 }
 
+/** The colours one flower type keeps while another type is the current one. */
+export type FlowerLook = Pick<FlowerParams, 'colorPrimary' | 'colorSecondary' | 'colorCentre'>;
+
 export interface BouquetParams {
   seed: number;
   /** 1..25 flowers. */
@@ -177,6 +180,11 @@ export interface BouquetParams {
   /** Hex colours of the paper and the ribbon. */
   wrapColor?: string;
   ribbonColor?: string;
+  /** Flowers per type. Missing means all are the template's kind. Up to `count` are drawn; any
+   *  beyond these numbers are the template's kind. */
+  mix?: Partial<Record<FlowerKind, number>>;
+  /** Colours of the types in the mix other than the template's. */
+  looks?: Partial<Record<FlowerKind, FlowerLook>>;
 }
 
 export type GenerationRequest =

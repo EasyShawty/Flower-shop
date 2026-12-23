@@ -85,6 +85,7 @@ export function encodeShare(state: { request: GenerationRequest; style: ShareSty
             heightVariation: r.bouquet.heightVariation, colorVariation: r.bouquet.colorVariation,
             wrap: r.bouquet.wrap, wrapColor: r.bouquet.wrapColor, ribbonColor: r.bouquet.ribbonColor,
             template: flowerOut(r.bouquet.template),
+            mix: r.bouquet.mix, looks: r.bouquet.looks,
           },
         };
   const style: Record<string, unknown> = {};
@@ -189,6 +190,28 @@ export function decodeShare(encoded: string, d: ShareDefaults): SharedState | nu
         },
       };
       // Missing ones stay missing (identical round trip).
+      delete request.bouquet.mix;
+      delete request.bouquet.looks;
+      const mix = isObj(b.mix) ? b.mix : null;
+      if (mix) {
+        request.bouquet.mix = {};
+        for (const k of ['rose', 'lily', 'tulip'] as const) {
+          const v = mix[k];
+          if (isNum(v)) request.bouquet.mix[k] = Math.round(clampTo(v, 0, PARAM_RANGES.bouquetCount.max));
+        }
+      }
+      if (isObj(b.looks)) {
+        request.bouquet.looks = {};
+        for (const k of ['rose', 'lily', 'tulip'] as const) {
+          const v = b.looks[k];
+          if (!isObj(v) || !isHex(v.colorPrimary) || !isHex(v.colorCentre)) continue;
+          request.bouquet.looks[k] = {
+            colorPrimary: v.colorPrimary,
+            colorCentre: v.colorCentre,
+            ...(isHex(v.colorSecondary) ? { colorSecondary: v.colorSecondary } : {}),
+          };
+        }
+      }
       if (b.wrap === 'paper' || b.wrap === 'none') request.bouquet.wrap = b.wrap;
       else delete request.bouquet.wrap;
       for (const k of ['wrapColor', 'ribbonColor'] as const) {
