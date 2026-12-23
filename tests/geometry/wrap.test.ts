@@ -128,3 +128,23 @@ describe('florist shape', () => {
     expect(radiusAt(0.03)).toBeGreaterThan(1.3 * neck);
   });
 });
+
+describe('narrow cone, full opening', () => {
+  for (const kind of ['rose', 'lily'] as const) {
+    it(`${kind}: paper is only a little wider than the heads; ribbon keeps its own groups`, () => {
+      const c = gen(bq({ count: 7 }, kind));
+      let flower = 0;
+      let paper = 0;
+      const groups = new Map<number, number>();
+      for (let i = 0; i < c.count; i++) if (c.partIds[i] === PartId.Other) groups.set(c.groupIds[i], (groups.get(c.groupIds[i]) ?? 0) + 1);
+      const sheet = [...groups].sort((a, b) => b[1] - a[1])[0][0];
+      for (let i = 0; i < c.count; i++) {
+        const r = Math.hypot(c.positions[i * 3], c.positions[i * 3 + 1]);
+        if (c.partIds[i] === PartId.Petal) flower = Math.max(flower, r);
+        if (c.groupIds[i] === sheet) paper = Math.max(paper, r);
+      }
+      expect(paper).toBeLessThan(1.3 * flower);
+      expect(groups.size).toBe(7); // paper + band, two loops, two tails, knot
+    });
+  }
+});

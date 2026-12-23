@@ -16,7 +16,7 @@ export const WRAP_SHARE = 0.42;
 
 const NA = 48;
 const NZ = 40;
-const MARGIN = 0.07;
+const MARGIN = 0.04;
 const FRONT = -Math.PI / 2;
 
 export interface WrapInput {
@@ -107,23 +107,23 @@ export function buildWrap(o: WrapInput): PointCloud {
   /** One sheet from height z0 up to its pointed rim; `lift` stacks the sheets outward. */
   const sheet = (z0: number, height: number, lift: number, m: number, phase: number): SurfaceFn => (s, u) => {
     const a = u * Math.PI;
-    const rim = o.top * (height * (1 - 0.07 * Math.cos(a - FRONT)) + 0.16 * points(a, m, phase));
+    const rim = o.top * (height * (1 - 0.18 * Math.cos(a - FRONT)) + 0.14 * points(a, m, phase));
     // more samples where the cone is wide, so the density stays even
     const z = lerp(z0, rim, z0 === 0 ? s ** 0.65 : s);
-    return around(paperR(a, z) + lift + 0.14 * smoothstep(0.7, 1, s), a, z);
+    return around(paperR(a, z) + lift + 0.04 * smoothstep(0.7, 1, s), a, z);
   };
   const skirt: SurfaceFn = (s, u) => {
     const a = u * Math.PI;
     const hem = o.bottom * (0.82 + 0.18 * points(a, 9, 0));
     const z = hem * s;
-    const flare = 0.75 * s0 * s ** 1.2;
+    const flare = 0.45 * s0 * s ** 1.2;
     return around(paperR(a, z) + 0.02 + flare * (0.85 + 0.15 * Math.cos(14 * a)), a, z);
   };
 
   const s0 = o.size;
   // the bow is flat and faces the front, so long loops do not curl round the narrow neck
   const front = (x: number, z: number, lift: number): Vec3 => {
-    const skirtOut = z < 0 ? 0.75 * s0 * clamp(z / o.bottom, 0, 1.2) ** 1.2 : 0;
+    const skirtOut = z < 0 ? 0.45 * s0 * clamp(z / o.bottom, 0, 1.2) ** 1.2 : 0;
     return [x, -(paperR(FRONT, z) + skirtOut + lift), z];
   };
   const band: SurfaceFn = (s, u) => {
@@ -134,12 +134,12 @@ export function buildWrap(o: WrapInput): PointCloud {
   const loop = (side: number): SurfaceFn => (s, u) => {
     const out = Math.sin(Math.PI * s);
     const z = s0 * (0.24 * Math.sin(TAU * s) + 0.12 * out + u * (0.05 + 0.13 * out));
-    return front(side * s0 * 0.85 * out, z, 0.1 + 0.14 * s0 * out);
+    return front(side * s0 * 0.62 * out, z, 0.1 + 0.14 * s0 * out);
   };
   const tail = (side: number): SurfaceFn => (s, u) => {
-    const z = -s0 * s * (side > 0 ? 0.8 : 0.7);
+    const z = -s0 * s * (side > 0 ? 1.1 : 0.95);
     const notch = s > 0.85 ? 0.14 * s0 * (1 - Math.abs(u)) * ((s - 0.85) / 0.15) : 0;
-    return front(side * s0 * (0.08 + 0.42 * s) + u * s0 * (0.09 + 0.05 * s), z + notch, 0.12 + 0.03 * Math.sin(5 * s));
+    return front(side * s0 * (0.08 + 0.3 * s) + u * s0 * (0.09 + 0.05 * s), z + notch, 0.12 + 0.03 * Math.sin(5 * s));
   };
   const knot: SurfaceFn = (s, u) => front(u * 0.15 * s0, (s - 0.5) * 0.28 * s0, 0.14 + 0.12 * s0 * Math.sin(Math.PI * s) * (1 - u * u));
 
@@ -155,11 +155,11 @@ export function buildWrap(o: WrapInput): PointCloud {
     [knot, 0.02, 1, ribbonCol],
   ];
   const sheets: Part[] = [
-    [sheet(0.45 * o.top, 1.04, 0, 5, 0.1), 0.17, 6, paperCol(0.86)],
-    [sheet(0.3 * o.top, 0.94, 0.06, 6, 0.55), 0.16, 5, paperCol(1.08)],
+    [sheet(0.45 * o.top, 1.0, 0, 5, 0.1), 0.17, 6, paperCol(0.86)],
+    [sheet(0.3 * o.top, 0.92, 0.025, 6, 0.55), 0.16, 5, paperCol(1.08)],
     [skirt, 0.11, 6, paperCol(0.95)],
   ];
-  const body = sheet(0, 0.85, 0.12, 4, 0.3);
+  const body = sheet(0, 0.85, 0.05, 4, 0.3);
 
   // exactly o.points points: the body takes whatever the grid rounding leaves over
   const others = [...ribbons, ...sheets];

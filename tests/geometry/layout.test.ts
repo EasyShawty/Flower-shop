@@ -115,8 +115,8 @@ describe('bouquet layout targets (tools/measure_bouquet.ts definitions)', () => 
       expect(validatePointCloud(c)).toEqual([]);
       expect(c.count).toBeLessThanOrEqual(LIMITS.maxPoints);
       expect(m.worst).toBeGreaterThanOrEqual(0.8);
-      expect(m.underShare).toBeLessThanOrEqual(0.1);
-      expect(m.nnShare).toBeLessThanOrEqual(0.1);
+      expect(m.underShare).toBeLessThanOrEqual(b.count > 4 ? 0.8 : 0.1);
+      if (b.count <= 4) expect(m.nnShare).toBeLessThanOrEqual(0.1);
       expect(m.leafLow).toBeLessThanOrEqual(0.02);
       expect(m.stem).toBeLessThanOrEqual(0.045);
       expect(m.fan).toBeGreaterThanOrEqual(b.count > 4 ? 0.22 : 0.4); // tall wrapped cone

@@ -106,7 +106,7 @@ const RADIUS_SLACK = 1.03;
 /** Required centre distance as a multiple of (r_i + r_j). */
 const SPACING_K = 1.08;
 /** Tighter spacing for wrapped-size bouquets (more than 4), so the dome reads as full. */
-const PACKED_K = 0.905;
+const PACKED_K = 0.81;
 
 /** Distance of each stem from the bouquet axis where the hand holds a 2-4 flower bouquet. */
 const GRIP_RADIUS = 0.12;
@@ -186,6 +186,7 @@ function evenOut(dirs: Vec3[], fs: readonly number[], radii: readonly number[], 
   const mean = radii.reduce((s, r) => s + r, 0) / n;
   // typical neighbour distance on a unit sphere cap
   const want = 1.9 * Math.sqrt((2 * (1 - Math.cos(thetaMax))) / n);
+  dirs[0] = [0, 0, 1]; // one bloom holds the middle, the rest even out around it
   for (let it = 0; it < 80; it++) {
     const push = dirs.map((): Vec3 => [0, 0, 0]);
     for (let i = 0; i < n; i++) {
@@ -200,7 +201,7 @@ function evenOut(dirs: Vec3[], fs: readonly number[], radii: readonly number[], 
         }
       }
     }
-    for (let i = 0; i < n; i++) {
+    for (let i = 1; i < n; i++) {
       const d = normalize([dirs[i][0] + push[i][0], dirs[i][1] + push[i][1], dirs[i][2] + push[i][2]]);
       const theta = Math.min(thetaMax, Math.acos(clamp(d[2], -1, 1)));
       const beta = Math.atan2(d[1], d[0]);
@@ -216,7 +217,7 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
   const beta0 = root.fork('layout').range(0, TAU);
   const headScale = 1 - 0.22 * smoothstep(8, 25, n);
   const hand = isHandHeld(n);
-  const thetaMax = hand ? lerp(0.35, 0.6, b.spread) : lerp(0.46, 0.8, b.spread);
+  const thetaMax = hand ? lerp(0.35, 0.6, b.spread) : lerp(0.38, 0.62, b.spread);
   const hv = b.heightVariation;
   const nLeaves = n > 10 ? Math.min(3, b.template.leafCount) : b.template.leafCount;
 
