@@ -66,7 +66,7 @@ float rustle(float t) {
 }
 
 // View-space push of a point under the brush (twin of physics.brushOffset).
-vec2 brushOffset(vec4 clip, float part, float group) {
+vec2 brushOffset(vec4 clip, float part, float group, float reach) {
   if (uTouchCount == 0 || clip.w <= 0.0) return vec2(0.0);
   vec2 sp = vec2((clip.x / clip.w * 0.5 + 0.5) * uViewport.x, (0.5 - clip.y / clip.w * 0.5) * uViewport.y);
   int g = int(group + 0.5);
@@ -78,8 +78,8 @@ vec2 brushOffset(vec4 clip, float part, float group) {
     if (s >= uTouchCount) break;
     vec4 t = uTouch[s];
     float d = distance(sp, t.xy);
-    if (d >= t.z) continue;
-    float w = (1.0 - smoothstep(0.0, 1.0, d / t.z)) * rustle(uTime - t.w - lag) * uTouchDir[s].z * ${f(BRUSH.amplitude)};
+    if (d >= t.z * reach) continue;
+    float w = (1.0 - smoothstep(0.0, 1.0, d / (t.z * reach))) * rustle(uTime - t.w - lag) * uTouchDir[s].z * ${f(BRUSH.amplitude)};
     o += (turn * uTouchDir[s].xy) * w;
   }
   float m = length(o);
@@ -148,6 +148,7 @@ attribute vec3 aNormal;
 attribute vec3 aTangent;
 attribute vec3 aColor;
 attribute vec2 aUv;
+attribute vec4 aSoft;
 attribute float aPart;      // PartId: 0 petal, 1 stem, 2 leaf, 3 centre, 4 sepal, 5 other
 attribute vec2 aAO;         // [front, back] ambient occlusion
 attribute float aFlower;    // flower slot
@@ -180,7 +181,10 @@ void main() {
   vec3 nObj = normalize(aNormal + 0.04 * (d1 * aTangent + d2 * cross(aNormal, aTangent)));
 
   vec4 mv = modelViewMatrix * vec4(aPart > 4.5 ? position + a.xyz : bend(position + a.xyz, fi), 1.0);
-  mv.xy += brushOffset(projectionMatrix * mv, aPart, aGroup);
+  if (aSoft.w >= 2.0) {  // petal: one push for the whole petal, growing from base to tip
+    vec4 c = modelViewMatrix * vec4(bend(aSoft.xyz, fi), 1.0);
+    mv.xy += brushOffset(projectionMatrix * c, aPart, aGroup, 2.0) * 1.6 * (aSoft.w - 2.0);
+  } else mv.xy += brushOffset(projectionMatrix * mv, aPart, aGroup, 1.0);
 
   vec3 n = normalize(normalMatrix * nObj);
   vec3 v = normalize(-mv.xyz);
@@ -245,7 +249,7 @@ void main() {
   vec3 v = normalize(-centre.xyz);
   float ao = iAO.x;
   if (dot(n, v) < 0.0) { n = -n; t = -t; ao = iAO.y; }
-  centre.xy += brushOffset(projectionMatrix * centre, iPart, iGroup);
+  centre.xy += brushOffset(projectionMatrix * centre, iPart, iGroup, 1.0);
   // read along the flow on screen, never upside down
   vec2 way = (modelViewMatrix * vec4(iFlow.xyz, 0.0)).xy;
   if (length(way) > 1e-4) {

@@ -35,7 +35,7 @@ import {
   type GroupIndex, type PetalStats, type RestPose,
 } from './pluck';
 import {
-  BRUSH, BrushField, SwayField, PointerTracker, brushStrength, computeFlowerPhysics, nextAutoRotate,
+  BRUSH, BrushField, SwayField, softBend, PointerTracker, brushStrength, computeFlowerPhysics, nextAutoRotate,
   type AutoRotateState, type FlowerPhysics,
 } from './physics';
 import { DEFAULT_BOUNDS, DEFAULT_VIEW_DIRECTION, computeBounds, fitView, frameDistance, type Bounds } from './framing';
@@ -1105,6 +1105,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       geometry.setAttribute('aPart', new THREE.BufferAttribute(cloud.partIds, 1)); // read as a float in the shader
       geometry.setAttribute('aAO', new THREE.BufferAttribute(ao, 2));
       geometry.setAttribute('aFlower', new THREE.BufferAttribute(flowerSlots, 1));
+      geometry.setAttribute('aSoft', new THREE.BufferAttribute(softBend(cloud.positions, cloud.partIds, groupIds, flowerSlots, n), 4));
       geometry.setAttribute('aGroup', new THREE.BufferAttribute(groupIds, 1));
       physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
       sway.clear();

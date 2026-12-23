@@ -223,3 +223,34 @@ export class SwayField {
   }
   clear(): void { this.tilt.fill(0); this.vel.fill(0); }
 }
+
+/**
+ * Per point [petal centre x, y, z, 2 + bend weight]: a touched petal moves by its centre's push times the
+ * weight, which is 0 at its base and 1 at its tip, so it bends as one piece. Zero for non-petals.
+ */
+export function softBend(positions: ArrayLike<number>, partIds: ArrayLike<number>, groups: ArrayLike<number>, flowers: ArrayLike<number>, count: number): Float32Array {
+  const out = new Float32Array(count * 4);
+  const petals = new Map<number, number[]>(), head = new Map<number, number[]>();
+  for (let i = 0; i < count; i++) {
+    if (partIds[i] !== 0) continue;
+    (petals.get(groups[i]) ?? petals.set(groups[i], []).get(groups[i])!).push(i);
+    const h = head.get(flowers[i]) ?? head.set(flowers[i], [0, 0, 0, 0]).get(flowers[i])!;
+    for (let a = 0; a < 3; a++) h[a] += positions[i * 3 + a];
+    h[3]++;
+  }
+  for (const idx of petals.values()) {
+    const h = head.get(flowers[idx[0]])!;
+    const dist = (i: number, p: number[]) => Math.hypot(positions[i * 3] - p[0], positions[i * 3 + 1] - p[1], positions[i * 3 + 2] - p[2]);
+    const hc = [h[0] / h[3], h[1] / h[3], h[2] / h[3]];
+    let base = idx[0];
+    const c = [0, 0, 0];
+    for (const i of idx) {
+      if (dist(i, hc) < dist(base, hc)) base = i;
+      for (let a = 0; a < 3; a++) c[a] += positions[i * 3 + a] / idx.length;
+    }
+    const b = [positions[base * 3], positions[base * 3 + 1], positions[base * 3 + 2]];
+    const far = idx.reduce((m, i) => Math.max(m, dist(i, b)), 1e-6);
+    for (const i of idx) out.set([c[0], c[1], c[2], 2 + (dist(i, b) / far) ** 2], i * 4);
+  }
+  return out;
+}

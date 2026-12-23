@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
+import { softBend,
   AUTO_ROTATE, BRUSH, BrushField, PART_SWAY, PointerTracker, brushOffset, brushStrength, computeFlowerPhysics, nextAutoRotate, rustleEnvelope,
 } from '../../src/rendering/physics';
 
@@ -101,3 +101,11 @@ describe('auto-rotate pause', () => {
   });
 });
 
+
+describe('soft petal bend', () => {
+  it('holds the base and moves the tip most', () => {
+    const w = softBend([0, 0, 0, 1, 0, 0, 2, 0, 0, -1, 0, 0], [0, 0, 0, 0], [1, 1, 1, 2], [0, 0, 0, 0], 4);
+    expect(w[3]).toBe(2);
+    expect(w[11]).toBe(3);
+  });
+});
