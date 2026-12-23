@@ -11,8 +11,9 @@ describe('flower counter', () => {
     expect(flowerCount(two)).toBe(2);
     expect(withFlowerCount(two, 1, g).type).toBe('flower');
   });
-  it('limits tulips and words mode', () => {
-    expect(maxFlowers({ type: 'flower', flower: g.defaultFlowerParams('tulip') }, 'points')).toBe(1);
-    expect(maxFlowers(lily, 'words')).toBe(2);
+  it('lets tulips form a bouquet and limits words mode', () => {
+    const tulip = { type: 'flower' as const, flower: g.defaultFlowerParams('tulip') };
+    expect(withFlowerCount(tulip, 2, g)).toMatchObject({ bouquet: { template: { kind: 'tulip' } } });
+    expect(maxFlowers('words')).toBe(2);
   });
 });

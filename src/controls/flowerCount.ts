@@ -4,9 +4,8 @@ import { WORDS_MAX_FLOWERS } from './words';
 
 export const flowerCount = (r: GenerationRequest): number => (r.type === 'bouquet' ? r.bouquet.count : 1);
 
-/** Most flowers that can be drawn right now (tulips have no bouquet yet). */
-export function maxFlowers(r: GenerationRequest, mode: RenderMode): number {
-  if (r.type === 'flower' && r.flower.kind === 'tulip') return 1;
+/** Most flowers that can be drawn in this mode. */
+export function maxFlowers(mode: RenderMode): number {
   return mode === 'words' ? WORDS_MAX_FLOWERS : PARAM_RANGES.bouquetCount.max;
 }
 

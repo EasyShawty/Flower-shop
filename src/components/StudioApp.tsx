@@ -181,20 +181,20 @@ export function StudioApp(props: { deps: StudioDeps }) {
             disabled={flowerCount(studio.request) <= 1}
             onClick={() =>
               studio.setRequest((r) =>
-                withFlowerCount(r, Math.min(flowerCount(r), maxFlowers(r, studio.style.mode)) - 1, props.deps.geometry),
+                withFlowerCount(r, Math.min(flowerCount(r), maxFlowers(studio.style.mode)) - 1, props.deps.geometry),
               )
             }
           >
             −
           </button>
           <span aria-live="polite">
-            🌸 {Math.min(flowerCount(studio.request), maxFlowers(studio.request, studio.style.mode))}
+            🌸 {Math.min(flowerCount(studio.request), maxFlowers(studio.style.mode))}
           </span>
           <button
             type="button"
             className="ctl-btn"
             aria-label="Add a flower"
-            disabled={flowerCount(studio.request) >= maxFlowers(studio.request, studio.style.mode)}
+            disabled={flowerCount(studio.request) >= maxFlowers(studio.style.mode)}
             onClick={() => studio.setRequest((r) => withFlowerCount(r, flowerCount(r) + 1, props.deps.geometry))}
           >
             +
