@@ -132,6 +132,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     uniforms: {
       uPivot: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
       uTilt: { value: sway.tilt },
+      uRibbonMove: { value: new THREE.Vector3() }, uRibbonGone: { value: 0 }, uUnwrap: { value: 0 },
       uTouch: { value: brush.touch },
       uTouchDir: { value: brush.dir },
       uTouchCount: { value: 0 },
@@ -678,6 +679,9 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   const onPointerMove = (e: PointerEvent): void => {
     const [x, y] = pointerPos(e);
     if (grab) { if (e.pointerId === grab.id) moveGrab(x, y); return; }
+    if (ribbon?.held) { if (e.pointerId === ribbon.id) pullRibbon(x, y); return; }
+    if (e.buttons === 0 && overRibbon(x, y)) { clearHover(); canvas.style.cursor = PINCH_CURSOR; return; }
+    if (canvas.style.cursor !== '' && hoverGroup < 0) canvas.style.cursor = '';
     if (press && Math.hypot(x - press.x, y - press.y) > PULL.slopPx) cancelPress(); // moved first: it is an orbit
     if (e.buttons !== 0) { tracker.leave(); clearHover(); return; } // dragging is orbit, never a poke
     tracker.move(x, y, e.timeStamp);
@@ -688,6 +692,14 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const [x, y] = pointerPos(e), id = e.pointerId, hovered = hoverGroup;
     pointerDown = true; tracker.leave(); cancelPress();
     if (!e.isPrimary || e.button !== 0) return;
+    if (!ribbon && !asm.active && overRibbon(x, y)) {
+      ribbon = { x, y, id, held: true, controlsWere: controls.enabled, t0: 0 };
+      controls.enabled = false;
+      canvas.setPointerCapture?.(id);
+      canvas.style.cursor = PINCH_CURSOR;
+      clearHover();
+      return;
+    }
     if (e.pointerType === 'touch') {
       press = { x, y, timer: window.setTimeout(() => {
         press = null;
@@ -697,7 +709,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     } else if (hovered >= 0 && runPick(x, y) === hovered && startGrab(hovered, x, y, id)) return;
     clearHover();
   };
-  const onPointerUp = (): void => { pointerDown = false; endGrab(); };
+  const onPointerUp = (): void => { pointerDown = false; endGrab(); releaseRibbon(); };
   const onPointerLeave = (): void => { tracker.leave(); clearHover(); };
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerdown', onPointerDown, true);
@@ -752,6 +764,53 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   let grab: { r: PluckedRender; x: number; y: number; id: number; controlsWere: boolean } | null = null;
   let press: { x: number; y: number; timer: number } | null = null;
   const cancelPress = (): void => { if (press) clearTimeout(press.timer); press = null; };
+
+  // ---- Ribbon: pull it off, it crumbles, then the paper unwraps ----------
+  let ribbonPoints: number[] = [];
+  let ribbon: { x: number; y: number; id: number; held: boolean; controlsWere: boolean; t0: number } | null = null;
+  const ribbonMove = (): THREE.Vector3 => material.uniforms.uRibbonMove.value as THREE.Vector3;
+  const pulledFrom = new THREE.Vector3();
+  function overRibbon(x: number, y: number): boolean {
+    if (!points || !src || material.uniforms.uRibbonGone.value > 0) return false;
+    const v = new THREE.Vector3(), w = canvas.clientWidth, h = canvas.clientHeight;
+    points.updateMatrixWorld();
+    return ribbonPoints.some((i) => {
+      v.fromArray(src!.positions, i * 3).applyMatrix4(points!.matrixWorld).project(camera);
+      return Math.hypot((v.x + 1) * w / 2 - x, (1 - v.y) * h / 2 - y) < 10;
+    });
+  }
+  function pullRibbon(x: number, y: number): void {
+    if (!ribbon?.held || !points) return;
+    const dx = x - ribbon.x, dy = y - ribbon.y, px = Math.hypot(dx, dy);
+    const per = (2 * Math.tan(FOV_RAD / 2) * camera.position.distanceTo(controls.target)) / Math.max(1, canvas.clientHeight);
+    const e = camera.matrixWorld.elements, c = Math.cos(points.rotation.z), n = Math.sin(points.rotation.z);
+    const wx = (e[0] * dx - e[4] * dy) * per, wy = (e[1] * dx - e[5] * dy) * per;
+    ribbonMove().set(c * wx + n * wy, c * wy - n * wx, (e[2] * dx - e[6] * dy) * per);
+    if (px >= PULL.detachPx) { ribbon.t0 = performance.now(); pulledFrom.copy(ribbonMove()); releaseRibbon(true); }
+  }
+  function releaseRibbon(off = false): void {
+    if (!ribbon?.held) return;
+    ribbon.held = false;
+    controls.enabled = ribbon.controlsWere;
+    canvas.style.cursor = '';
+    if (!off) { ribbon = null; ribbonMove().set(0, 0, 0); }
+  }
+  function stepRibbon(now: number): void {
+    if (!ribbon || ribbon.held) return;
+    const t = (now - ribbon.t0) / 1000;
+    ribbonMove().copy(pulledFrom).multiplyScalar(1 + 2 * t * t);
+    material.uniforms.uRibbonGone.value = Math.min(1.01, t / 0.9);
+    material.uniforms.uUnwrap.value = Math.min(1, Math.max(0, (t - 0.9) / 1.4));
+    pluckAnimating = true;
+    if (t >= 2.3) ribbon = null;
+  }
+  function resetRibbon(): void {
+    releaseRibbon();
+    ribbon = null;
+    ribbonMove().set(0, 0, 0);
+    material.uniforms.uRibbonGone.value = 0;
+    material.uniforms.uUnwrap.value = 0;
+  }
 
   function startGrab(g: number, x: number, y: number, id: number): boolean {
     if (disposed || grab || asm.active || !groupIdx || !src || hiddenGroups[g]) return false;
@@ -1003,6 +1062,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       updatePlucked(now);
       stepBrush(now);
       settleGrabs(now);
+      stepRibbon(now);
       if (!asm.active && PLUCK_DWELL_MS >= 0 && hover.tick(now, PLUCK_DWELL_MS)) {
         const [hx, hy] = hover.position;
         const g = runPick(hx, hy);
@@ -1105,6 +1165,9 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       geometry.setAttribute('aPart', new THREE.BufferAttribute(cloud.partIds, 1)); // read as a float in the shader
       geometry.setAttribute('aAO', new THREE.BufferAttribute(ao, 2));
       geometry.setAttribute('aFlower', new THREE.BufferAttribute(flowerSlots, 1));
+      resetRibbon();
+      ribbonPoints = [];
+      for (let i = 0; i < n; i++) if (cloud.partIds[i] === 5 && groupIds[i] > 0) ribbonPoints.push(i);
       geometry.setAttribute('aSoft', new THREE.BufferAttribute(softBend(cloud.positions, cloud.partIds, groupIds, flowerSlots, n), 4));
       geometry.setAttribute('aGroup', new THREE.BufferAttribute(groupIds, 1));
       physicsInfo = computeFlowerPhysics(cloud.positions, cloud.partIds, flowerSlots, n);
@@ -1278,7 +1341,9 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     },
 
     restorePlucked(): void {
-      if (disposed || pluckedR.length === 0) return;
+      if (disposed) return;
+      resetRibbon();
+      if (pluckedR.length === 0) return;
       let any = false;
       setWordState(pluckedR.map((r) => r.groupId), 2);
       for (const r of pluckedR) {

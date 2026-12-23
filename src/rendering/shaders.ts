@@ -149,6 +149,9 @@ attribute vec3 aTangent;
 attribute vec3 aColor;
 attribute vec2 aUv;
 attribute vec4 aSoft;
+uniform vec3 uRibbonMove;   // how far the ribbon has been drawn off, model space
+uniform float uRibbonGone;  // 0..1 share of the ribbon that has crumbled
+uniform float uUnwrap;      // 0..1 paper flying off: the loading flight in reverse
 attribute float aPart;      // PartId: 0 petal, 1 stem, 2 leaf, 3 centre, 4 sepal, 5 other
 attribute vec2 aAO;         // [front, back] ambient occlusion
 attribute float aFlower;    // flower slot
@@ -173,6 +176,20 @@ void main() {
   }
   if ((aState > 0.5 && aState < 1.5) || aRank > keep) { cull(); return; }
   vec4 a = assembly(gl_VertexID, aDelay, aState);
+  if (part == 5 && aGroup > 0.5) {
+    float h = hash24(gl_VertexID, 31);
+    if (uRibbonGone > h) { cull(); return; }
+    float wave = sin(position.x * 9.0 + position.z * 7.0);
+    a.xyz += uRibbonMove * (1.0 + 0.3 * wave);
+    a.xyz.z -= uRibbonGone * uRibbonGone * (0.2 + 0.6 * h);
+  } else if (part == 5 && uUnwrap > 0.0) {
+    float local = 1.0 - clamp(uUnwrap * 1.3 - 0.3 * hash24(gl_VertexID, 32), 0.0, 1.0);
+    float k = 1.0 - local;
+    float cz = hash24(gl_VertexID, 1) * 2.0 - 1.0;
+    float ph = 6.28318530718 * hash24(gl_VertexID, 2);
+    float rr = sqrt(max(0.0, 1.0 - cz * cz));
+    a = vec4(vec3(rr * cos(ph), rr * sin(ph), cz) * (0.04 + 0.08 * hash24(gl_VertexID, 3)) * uAsmRadius * k * k * k, local);
+  }
   vFade = smoothstep(0.0, 1.0, a.w / 0.8);
   if (vFade <= 0.0) { cull(); return; }
 
