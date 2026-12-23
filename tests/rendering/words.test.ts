@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutWords } from '../../src/utils/wordLayout';
+import { layoutWords, wordFlow } from '../../src/utils/wordLayout';
 import { makeFakeBouquet } from '../../src/rendering/dev/fakeCloud';
 import { WORDS, atlasCell, atlasLayout, instancesByGroup } from '../../src/rendering/words';
 import { clampStyle } from '../../src/rendering/style';
@@ -48,5 +48,15 @@ describe('atlas layout', () => {
     }
     expect(atlasLayout(0).cols).toBe(1);
     expect(clampStyle({ words: new Array(999).fill('a') }, DEFAULT_RENDER_STYLE as RenderStyle).words.length).toBe(256);
+  });
+});
+
+describe('word flow', () => {
+  it('marks lane ends and only steps from words that have a next one', () => {
+    const P = new Float32Array([0, 0, 0, 2, 0, 0, 1, 0, 0]);
+    const cloud = { count: 3, positions: P, partIds: new Uint8Array(3), groupIds: new Uint16Array(3) };
+    const f = wordFlow(cloud as unknown as Parameters<typeof wordFlow>[0], [0, 1, 2]);
+    expect(f.length).toBe(12);
+    for (let k = 0; k < 3; k++) if (f[k * 4 + 3] === 1 || f[k * 4 + 3] === 3) expect(Math.hypot(f[k * 4], f[k * 4 + 1], f[k * 4 + 2])).toBe(0);
   });
 });

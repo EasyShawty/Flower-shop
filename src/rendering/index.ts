@@ -28,7 +28,7 @@ import {
 } from './quality';
 import { computeAmbientOcclusion, subsampleCloud } from './occlusion';
 import { assemblyDelays, type AssemblyParams } from './assembly';
-import { layoutWords, type WordInstances } from '../utils/wordLayout';
+import { layoutWords, wordFlow, type WordInstances } from '../utils/wordLayout';
 import { WORDS, atlasCell, atlasLayout, instancesByGroup } from './words';
 import {
   HoverTracker, PluckManager, applyPose, buildGroupIndex, groupIndices, petalPose, petalStats, pickPetal, PULL, makeHinge, pullAngle, springAngle, hingePose, blendFromHinge, type Hinge, restPose, settleRest,
@@ -186,7 +186,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   let atlasTex: THREE.CanvasTexture | null = null;
   let atlasKey = '';
   let wordsKey = '';
-  let wordData: { inst: WordInstances; byGroup: Map<number, number[]>; pos: Float32Array; tan: Float32Array; nor: Float32Array; state: Float32Array } | null = null;
+  let wordData: { inst: WordInstances; byGroup: Map<number, number[]>; pos: Float32Array; tan: Float32Array; nor: Float32Array; state: Float32Array; flow: Float32Array; flowBase: Float32Array } | null = null;
   let physicsInfo: FlowerPhysics[] | null = null;
   const tracker = new PointerTracker();
   let pointerDown = false;
@@ -516,7 +516,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   // ---- Words mode (v1.6) ----------------------------------------------------
   function markWords(): void {
     if (!wordsObj) return;
-    for (const name of ['iPos', 'iTan', 'iNor', 'iState']) (wordsObj.geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate = true;
+    for (const name of ['iPos', 'iTan', 'iNor', 'iState', 'iFlow']) (wordsObj.geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate = true;
   }
 
   function poseWords(r: PluckedRender, pose: ReturnType<typeof petalPose>): void {
@@ -526,6 +526,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const dst = { positions: new Float32Array(m * 3), normals: new Float32Array(m * 3), tangents: new Float32Array(m * 3) };
     const base = { positions: wordData.inst.position, normals: wordData.inst.normal, tangents: wordData.inst.tangent };
     applyPose(list, r.stats, pose, base, dst, 0);
+    for (const k of list) wordData.flow.set([0, 0, 0, 3], k * 4); // a petal in the hand carries still words
     for (let j = 0; j < m; j++) {
       const o = list[j] * 3;
       wordData.pos.set(dst.positions.subarray(j * 3, j * 3 + 3), o);
@@ -537,10 +538,11 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
   /** groups = null sets every word; otherwise the words of those groups also go back to their place on the flower. */
   function setWordState(groups: number[] | null, value: number): void {
     if (!wordData) return;
-    if (!groups) wordData.state.fill(value);
+    if (!groups) { wordData.state.fill(value); wordData.flow.set(wordData.flowBase); }
     else {
       for (const g of groups) {
         for (const k of wordData.byGroup.get(g) ?? []) {
+          wordData.flow.set(wordData.flowBase.subarray(k * 4, k * 4 + 4), k * 4);
           wordData.state[k] = value;
           wordData.pos.set(wordData.inst.position.subarray(k * 3, k * 3 + 3), k * 3);
           wordData.nor.set(wordData.inst.normal.subarray(k * 3, k * 3 + 3), k * 3);
@@ -588,7 +590,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
         vertexShader: WORDS_VERTEX,
         fragmentShader: WORDS_FRAGMENT,
         // the lighting / brush / assembly uniforms are the SAME objects as the points material, so they stay in step
-        uniforms: { ...material.uniforms, uAtlas: { value: atlasTex }, uGrid: { value: new THREE.Vector2() }, uWordSize: { value: style.wordSize } },
+        uniforms: { ...material.uniforms, uAtlas: { value: atlasTex }, uGrid: { value: new THREE.Vector2() }, uWords: { value: 1 }, uWordSize: { value: style.wordSize } },
         side: THREE.DoubleSide,
       });
       if (wordsObj) wordsObj.material = wordsMat;
@@ -606,6 +608,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     if (!on || !cloudRef || !src || !points) return;
     buildAtlas();
     wordsMat!.uniforms.uWordSize.value = style.wordSize;
+    wordsMat!.uniforms.uWords.value = Math.max(1, style.words.length);
     const key = `${cloudSerial}|${style.words.length}|${style.wordDensity}`;
     if (key === wordsKey && wordsObj) return;
     removeWords();
@@ -631,6 +634,8 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const add = (name: string, a: Float32Array, size: number) => geo.setAttribute(name, new THREE.InstancedBufferAttribute(a, size));
     add('iPos', pos, 3); add('iTan', tan, 3); add('iNor', nor, 3); add('iColor', inst.color, 3); add('iAO', ao, 2);
     add('iPart', part, 1); add('iGroup', group, 1); add('iWord', word, 1); add('iSize', inst.size, 1);
+    const flowBase = wordFlow(cloudRef, inst.source), flow = flowBase.slice();
+    add('iFlow', flow, 4);
     add('iIndex', index, 1); add('iDelay', delay, 1); add('iState', state, 1);
     geo.instanceCount = n;
     geo.setAttribute('iFlower', new THREE.InstancedBufferAttribute(wordFlower, 1));
@@ -638,7 +643,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     wordsObj.frustumCulled = false;
     wordsObj.visible = n > 0;
     points.add(wordsObj);
-    wordData = { inst, byGroup: instancesByGroup(inst.source, cloudRef.groupIds, n), pos, tan, nor, state };
+    wordData = { inst, byGroup: instancesByGroup(inst.source, cloudRef.groupIds, n), pos, tan, nor, state, flow, flowBase };
     wordsKey = key;
     if (pluckedR.length) updatePlucked(performance.now(), true);
   }

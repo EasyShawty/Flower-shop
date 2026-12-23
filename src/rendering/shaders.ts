@@ -226,6 +226,8 @@ attribute float iFlower;
 attribute float iGroup;
 attribute float iWord;
 attribute float iSize;
+attribute vec4 iFlow;        // step to the next word inward, lane-end kind
+uniform float uWords;        // vocabulary size
 attribute float iIndex;     // source point index (same drift as that point)
 attribute float iDelay;
 attribute float iState;
@@ -237,18 +239,29 @@ varying float vFade;
 void main() {
   vec4 a = assembly(int(iIndex + 0.5), iDelay, iState);
   vFade = smoothstep(0.0, 1.0, a.w / 0.8);
-  vec4 centre = modelViewMatrix * vec4(iPart > 4.5 ? iPos + a.xyz : bend(iPos + a.xyz, int(iFlower + 0.5)), 1.0);
+  vec4 centre = modelViewMatrix * vec4(iPart > 4.5 ? iPos + a.xyz : bend(iPos + a.xyz + iFlow.xyz * fract(uTime * 0.7), int(iFlower + 0.5)), 1.0);
   vec3 n = normalize(normalMatrix * iNor);
   vec3 t = normalize(normalMatrix * iTan);
   vec3 v = normalize(-centre.xyz);
   float ao = iAO.x;
   if (dot(n, v) < 0.0) { n = -n; t = -t; ao = iAO.y; }
   centre.xy += brushOffset(projectionMatrix * centre, iPart, iGroup);
+  // read along the flow on screen, never upside down
+  vec2 way = (modelViewMatrix * vec4(iFlow.xyz, 0.0)).xy;
+  if (length(way) > 1e-4) {
+    t = vec3(normalize(way), 0.0);
+    if (t.x < 0.0) t = -t;
+    n = vec3(0.0, 0.0, 1.0);
+  }
   vec3 b = normalize(cross(n, t));
   float h = uWordSize * iSize * (0.6 + 0.4 * vFade);
+  float f = fract(uTime * 0.7);
+  if (iFlow.w == 1.0) h *= 1.0 - f;
+  if (iFlow.w == 2.0) h *= f;
   vec3 p = centre.xyz + t * (position.x * h * 4.0) + b * (position.y * h) + n * (h * 0.15);
-  float col = mod(iWord, uGrid.x);
-  float row = floor(iWord / uGrid.x);
+  float word = iFlow.w == 3.0 ? iWord : mod(iWord - floor(uTime * 0.7), uWords);
+  float col = mod(word, uGrid.x);
+  float row = floor(word / uGrid.x);
   vUv = vec2((col + position.x + 0.5) / uGrid.x, (row + 0.5 - position.y) / uGrid.y);
   vColor = finish(litColour(iColor, n, v, ao, iPart, 1.0), iGroup, -centre.z, vFade);
   gl_Position = vFade > 0.0 ? projectionMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);

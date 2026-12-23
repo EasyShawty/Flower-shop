@@ -182,7 +182,7 @@ export function layoutWords(cloud: PointCloud, o: WordLayoutOptions): WordInstan
  * Reorders the chosen points so consecutive words read along a line: petal by petal, in angular lanes,
  * each lane running from the petal edge (far from the flower's head centre) inward.
  */
-function sentenceOrder(cloud: PointCloud, chosen: number[]): number[] {
+function sentenceOrder(cloud: PointCloud, chosen: number[], lanes?: Map<number, string>): number[] {
   const P = cloud.positions;
   const slot = (i: number) => cloud.flowerIds?.[i] ?? 0;
   const sum = new Map<number, number[]>();
@@ -196,10 +196,32 @@ function sentenceOrder(cloud: PointCloud, chosen: number[]): number[] {
   for (const i of chosen) {
     const c = sum.get(slot(i)) ?? [0, 0, 0, 1];
     const dx = P[i * 3] - c[0] / c[3], dy = P[i * 3 + 1] - c[1] / c[3], dz = P[i * 3 + 2] - c[2] / c[3];
-    key.set(i, [cloud.groupIds[i], Math.round(Math.atan2(dy, dx) * 8), -Math.hypot(dx, dy, dz)]);
+    const lane = Math.round(Math.atan2(dy, dx) * 8);
+    lanes?.set(i, `${cloud.groupIds[i]}:${lane}`);
+    key.set(i, [cloud.groupIds[i], lane, -Math.hypot(dx, dy, dz)]);
   }
   chosen.sort((a, b) => { const x = key.get(a)!, y = key.get(b)!; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || a - b; });
   return chosen;
+}
+
+/**
+ * Per instance [dx, dy, dz, kind]: the step to the next word inward in its lane.
+ * kind 0 = middle, 1 = last (fades out at the centre), 2 = first (fades in at the edge), 3 = alone (still).
+ */
+export function wordFlow(cloud: PointCloud, source: ArrayLike<number>): Float32Array {
+  const lanes = new Map<number, string>();
+  const order = sentenceOrder(cloud, Array.from(source), lanes);
+  const at = new Map<number, number>();
+  for (let k = 0; k < source.length; k++) at.set(source[k], k);
+  const out = new Float32Array(source.length * 4), P = cloud.positions;
+  order.forEach((i, r) => {
+    const prev = order[r - 1], next = order[r + 1], o = at.get(i)! * 4;
+    const first = prev === undefined || lanes.get(prev) !== lanes.get(i);
+    const last = next === undefined || lanes.get(next) !== lanes.get(i);
+    if (!last) for (let a = 0; a < 3; a++) out[o + a] = P[next * 3 + a] - P[i * 3 + a];
+    out[o + 3] = first && last ? 3 : last ? 1 : first ? 2 : 0;
+  });
+  return out;
 }
 
 function emptyInstances(): WordInstances {
