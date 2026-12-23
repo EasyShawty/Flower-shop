@@ -20,3 +20,6 @@ export function runRendererAction(action: () => void, unavailableMessage: string
     return { ok: false, quiet: false, error };
   }
 }
+
+/** The "Restore petals" button shows only while petals are plucked. */
+export const canRestore = (stats: { plucked?: number } | null | undefined): boolean => (stats?.plucked ?? 0) > 0;

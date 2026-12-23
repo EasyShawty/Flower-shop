@@ -55,11 +55,6 @@ export const STUDIO_CSS = `
   background: transparent; color: inherit; font-size: 18px; line-height: 1; cursor: pointer;
 }
 .studio-error button:hover { background: rgba(255, 255, 255, 0.12); }
-.studio-popup {
-  position: absolute; z-index: 6; padding: 4px; border-radius: 12px;
-  background: var(--solid); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-  animation: studio-pop-in 0.12s ease-out;
-}
 @keyframes studio-pop-in { from { opacity: 0; } to { opacity: 1; } }
 .studio-restore { position: absolute; right: calc(var(--panel-w) + 24px); bottom: 14px; z-index: 3; }
 .studio-root.is-panel-collapsed .studio-restore { right: 14px; }
@@ -215,7 +210,6 @@ export const STUDIO_CSS = `
 .studio-root.is-ui-hidden .studio-corner,
 .studio-root.is-ui-hidden .studio-help,
 .studio-root.is-ui-hidden .studio-restore,
-.studio-root.is-ui-hidden .studio-popup,
 .studio-root.is-ui-hidden .studio-notice { display: none !important; }
 
 @media (min-width: 641px) {
@@ -276,7 +270,6 @@ export const STUDIO_CSS = `
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .studio-popup { animation: none; }
   .studio-panel, .studio-panel.is-open { transition: none; }
 }
 `;

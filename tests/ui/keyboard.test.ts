@@ -3,26 +3,10 @@ import { escAction, radioKeyTarget } from '../../src/controls/keys';
 import { COLOUR_PRESETS } from '../../src/controls/presets';
 
 describe('Esc closes the top layer first', () => {
-  const s = (helpOpen: boolean, popupShown: boolean, drawerOpen: boolean) => escAction({ helpOpen, popupShown, drawerOpen });
-  it('help card, then pluck popup, then drawer', () => {
-    expect(s(true, true, true)).toBe('help');
-    expect(s(false, true, true)).toBe('popup');
-    expect(s(false, false, true)).toBe('drawer');
-    expect(s(false, false, false)).toBe('none');
-    expect(s(true, false, false)).toBe('help');
-    expect(s(false, true, false)).toBe('popup');
-  });
-  it('pressing Esc repeatedly walks through all three', () => {
-    let state = { helpOpen: true, popupShown: true, drawerOpen: true };
-    const seen: string[] = [];
-    for (let i = 0; i < 4; i++) {
-      const a = escAction(state);
-      seen.push(a);
-      if (a === 'help') state = { ...state, helpOpen: false };
-      if (a === 'popup') state = { ...state, popupShown: false };
-      if (a === 'drawer') state = { ...state, drawerOpen: false };
-    }
-    expect(seen).toEqual(['help', 'popup', 'drawer', 'none']);
+  it('help card, then drawer', () => {
+    expect(escAction({ helpOpen: true, drawerOpen: true })).toBe('help');
+    expect(escAction({ helpOpen: false, drawerOpen: true })).toBe('drawer');
+    expect(escAction({ helpOpen: false, drawerOpen: false })).toBe('none');
   });
 });
 

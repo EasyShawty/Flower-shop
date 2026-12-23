@@ -1,83 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeRenderer } from '../../src/components/dev/mocks';
 import { autoQualityLabel } from '../../src/controls/quality';
-import {
-  canRestore,
-  INITIAL_POPUP,
-  POPUP_LINGER_MS,
-  popupDelay,
-  popupPosition,
-  popupReduce,
-  type PopupEvent,
-  type PopupState,
-} from '../../src/controls/popup';
-import { runRendererAction } from '../../src/controls/quiet';
-import { StudioError, type PetalHover } from '../../src/contracts/types';
+import { canRestore, runRendererAction } from '../../src/controls/quiet';
+import { StudioError } from '../../src/contracts/types';
 
-const hover = (groupId = 7, x = 100, y = 80): PetalHover => ({ groupId, flowerId: 0, x, y });
-const run = (events: Array<[PopupEvent, number]>, start: PopupState = INITIAL_POPUP) =>
-  events.reduce((s, [e, t]) => popupReduce(s, e, t), start);
-
-describe('popup timing (injected clock)', () => {
-  it('shows on hover and stays 1.5 s after the hover ends', () => {
-    let s = run([[{ type: 'hover', hover: hover() }, 0]]);
-    expect(s.shown?.groupId).toBe(7);
-    s = popupReduce(s, { type: 'hover', hover: null }, 1000);
-    expect(s.shown).not.toBeNull();
-    expect(popupDelay(s, 1000)).toBe(POPUP_LINGER_MS);
-    expect(popupReduce(s, { type: 'tick' }, 1000 + POPUP_LINGER_MS - 1).shown).not.toBeNull();
-    expect(popupReduce(s, { type: 'tick' }, 1000 + POPUP_LINGER_MS).shown).toBeNull();
-  });
-
-  it('a new hover during the linger cancels the hide and replaces the petal', () => {
-    let s = run([[{ type: 'hover', hover: hover(1) }, 0], [{ type: 'hover', hover: null }, 100]]);
-    s = popupReduce(s, { type: 'hover', hover: hover(2) }, 900);
-    expect(s.shown?.groupId).toBe(2);
-    expect(popupDelay(s, 900)).toBeNull();
-    expect(popupReduce(s, { type: 'tick' }, 5000).shown?.groupId).toBe(2);
-  });
-
-  it('stays while the pointer is over the popup, then hides 1.5 s after it leaves', () => {
-    let s = run([[{ type: 'hover', hover: hover() }, 0], [{ type: 'hover', hover: null }, 100], [{ type: 'enter' }, 600]]);
-    expect(popupDelay(s, 600)).toBeNull();
-    expect(popupReduce(s, { type: 'tick' }, 9999).shown).not.toBeNull();
-    s = popupReduce(s, { type: 'leave' }, 10_000);
-    expect(popupReduce(s, { type: 'tick' }, 11_499).shown).not.toBeNull();
-    expect(popupReduce(s, { type: 'tick' }, 11_500).shown).toBeNull();
-  });
-
-  it('null with nothing shown, or while over the popup, changes nothing; dismiss clears', () => {
-    expect(popupReduce(INITIAL_POPUP, { type: 'hover', hover: null }, 5)).toBe(INITIAL_POPUP);
-    const over = run([[{ type: 'hover', hover: hover() }, 0], [{ type: 'enter' }, 1]]);
-    expect(popupReduce(over, { type: 'hover', hover: null }, 2)).toBe(over);
-    expect(popupReduce(over, { type: 'dismiss' }, 3)).toEqual(INITIAL_POPUP);
-  });
-
-  it('popup position follows the pointer and stays inside the container', () => {
-    expect(popupPosition({ x: 100, y: 80 }, { width: 800, height: 600 })).toEqual({ left: 114, top: 94 });
-    const edge = popupPosition({ x: 790, y: 595 }, { width: 800, height: 600 });
-    expect(edge.left + 120).toBeLessThanOrEqual(800);
-    expect(edge.top + 44).toBeLessThanOrEqual(600);
-    expect(popupPosition({ x: -50, y: -50 }, { width: 800, height: 600 }).left).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe('hover -> pluck -> restore with the fake renderer', () => {
-  it('a hover event reaches the subscriber and clicking calls pluckPart(groupId)', () => {
-    const r = createFakeRenderer({ implemented: true });
-    let state = INITIAL_POPUP;
-    const unsub = r.onPetalHover((h) => { state = popupReduce(state, { type: 'hover', hover: h }, 0); });
-    r.emitHover(hover(12));
-    expect(state.shown?.groupId).toBe(12);
-    const out = runRendererAction(() => r.pluckPart(state.shown!.groupId), 'not yet');
-    expect(out).toEqual({ ok: true });
-    expect(r.log).toContain('pluckPart:12');
-    expect(r.pluckedGroups.has(12)).toBe(true);
-    unsub();
-    r.emitHover(hover(99));
-    expect(state.shown?.groupId).toBe(12); // unsubscribed: no further events
-  });
-
+describe('restore petals with the fake renderer', () => {
   it('restore button visibility follows stats.plucked', () => {
     const r = createFakeRenderer();
     const seen: Array<boolean> = [];

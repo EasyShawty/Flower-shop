@@ -6,7 +6,7 @@ export const HELP_TIPS: readonly string[] = [
   'Drag to orbit the flower.',
   'Scroll to zoom.',
   'Sweep the mouse across the flowers to make them sway.',
-  'Rest the pointer on a petal to pluck it.',
+  'Press on a petal and pull to pluck it.',
   'Press H to hide the panel; any key brings it back.',
 ];
 

@@ -25,14 +25,9 @@ export function uiKeyAction(hidden: boolean, e: KeyLike): 'hide' | 'show' | 'non
   return 'none';
 }
 
-/** Which layer Esc closes first: the help card, then the pluck popup, then the drawer. */
-export function escAction(s: {
-  helpOpen: boolean;
-  popupShown: boolean;
-  drawerOpen: boolean;
-}): 'help' | 'popup' | 'drawer' | 'none' {
+/** Which layer Esc closes first: the help card, then the drawer. */
+export function escAction(s: { helpOpen: boolean; drawerOpen: boolean }): 'help' | 'drawer' | 'none' {
   if (s.helpOpen) return 'help';
-  if (s.popupShown) return 'popup';
   if (s.drawerOpen) return 'drawer';
   return 'none';
 }

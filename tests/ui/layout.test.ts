@@ -95,7 +95,6 @@ describe('focus and motion', () => {
     const reduced = mediaBlock(STUDIO_CSS, '@media (prefers-reduced-motion: reduce)');
     if (/animation:/.test(STUDIO_CSS.replace(/@media \(prefers-reduced-motion[\s\S]*$/, ''))) expect(reduced).toMatch(/animation:\s*none/);
     expect(reduced).toMatch(/transition:\s*none/);
-    expect(reduced).toMatch(/\.studio-popup/);
     expect(reduced).toMatch(/\.studio-panel/);
   });
 });

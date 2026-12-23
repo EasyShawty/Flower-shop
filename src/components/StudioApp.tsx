@@ -9,12 +9,12 @@ import { useEffect, useRef, useState } from 'react';
 import { HelpCard } from '../controls/HelpCard';
 import { getSafeStorage, rememberHelpDismissed, shouldShowHelp } from '../controls/help';
 import { escAction, uiKeyAction } from '../controls/keys';
-import { canRestore, popupPosition } from '../controls/popup';
+import { NOTICE_MS } from '../controls/constants';
+import { canRestore, runRendererAction } from '../controls/quiet';
 import { parseShareHash } from '../controls/shareLink';
 import type { StudioDeps } from '../contracts/types';
 import { ControlsPanel } from './ControlsPanel';
 import { STUDIO_CSS } from './studioStyles';
-import { usePetalPopup } from './usePetalPopup';
 import { useStudioState, type StudioInitial } from './useStudioState';
 
 export function StudioApp(props: { deps: StudioDeps }) {
@@ -29,7 +29,7 @@ export function StudioApp(props: { deps: StudioDeps }) {
     return shared ? { request: shared.request, style: shared.style } : undefined;
   });
   const studio = useStudioState(props.deps, initial);
-  const popup = usePetalPopup(studio.renderer, studio.reportError);
+  const [notice, setNotice] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
@@ -48,6 +48,22 @@ export function StudioApp(props: { deps: StudioDeps }) {
     helpButtonRef.current?.focus();
   };
 
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => window.clearTimeout(id);
+  }, [notice]);
+
+  // Plucking itself (press and pull) is the renderer's job; the UI only offers to put petals back.
+  const restorePetals = () => {
+    const r = studio.renderer;
+    if (!r) return;
+    const out = runRendererAction(() => r.restorePlucked(), 'Restoring petals is not available yet.');
+    if (out.ok) return;
+    if (out.quiet) setNotice(out.message);
+    else studio.reportError(out.error);
+  };
+
   // Drawer focus: opening moves focus into the panel, closing returns it to the toggle.
   useEffect(() => {
     if (!drawerTouched.current) return;
@@ -55,15 +71,12 @@ export function StudioApp(props: { deps: StudioDeps }) {
     else toggleRef.current?.focus();
   }, [drawerOpen]);
 
-  // H hides all UI (any key brings it back). Esc closes the help card, then the popup, then the drawer.
-  const dismissPopup = popup.dismiss;
-  const popupShown = popup.shown !== null;
+  // H hides all UI (any key brings it back). Esc closes the help card, then the drawer.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!uiHidden && e.key === 'Escape') {
-        const act = escAction({ helpOpen, popupShown, drawerOpen });
+        const act = escAction({ helpOpen, drawerOpen });
         if (act === 'help') closeHelp();
-        else if (act === 'popup') dismissPopup();
         else if (act === 'drawer') {
           drawerTouched.current = true;
           setDrawerOpen(false);
@@ -88,7 +101,7 @@ export function StudioApp(props: { deps: StudioDeps }) {
     return () => window.removeEventListener('keydown', onKey);
     // closeHelp only uses refs and stable setters
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uiHidden, helpOpen, popupShown, drawerOpen, dismissPopup]);
+  }, [uiHidden, helpOpen, drawerOpen]);
 
   return (
     <div
@@ -152,22 +165,6 @@ export function StudioApp(props: { deps: StudioDeps }) {
           </button>
         </div>
 
-        {popup.shown && (
-          <div
-            className="studio-popup"
-            style={popupPosition(popup.shown, {
-              width: studio.containerRef.current?.clientWidth || 9999,
-              height: studio.containerRef.current?.clientHeight || 9999,
-            })}
-            onPointerEnter={popup.enter}
-            onPointerLeave={popup.leave}
-          >
-            <button type="button" className="ctl-btn" onClick={popup.pluck}>
-              Pluck petal
-            </button>
-          </div>
-        )}
-
         {error && (
           <div className="studio-error" role="alert">
             <span className="studio-error-text">
@@ -181,14 +178,14 @@ export function StudioApp(props: { deps: StudioDeps }) {
         )}
 
         {canRestore(stats) && (
-          <button type="button" className="ctl-btn studio-restore" onClick={popup.restore}>
+          <button type="button" className="ctl-btn studio-restore" onClick={restorePetals}>
             Restore petals
           </button>
         )}
 
-        {popup.notice && (
+        {notice && (
           <div className="studio-notice" role="status">
-            {popup.notice}
+            {notice}
           </div>
         )}
 

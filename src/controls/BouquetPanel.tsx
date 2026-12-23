@@ -37,6 +37,12 @@ export function BouquetPanel(props: {
   );
 }
 
+export const WRAP_STYLES = [
+  { label: 'Black & red', wrapColor: '#1c1a1f', ribbonColor: '#c1121f' },
+  { label: 'Kraft & pink', wrapColor: '#d8bc94', ribbonColor: '#f08ba6' },
+  { label: 'Pink & white', wrapColor: '#f4b6c8', ribbonColor: '#ffffff' },
+] as const;
+
 /** Paper wrap and ribbon (simple menu, bouquets over 4 flowers). */
 export function WrapPanel(props: {
   bouquet: BouquetParams;
@@ -52,6 +58,19 @@ export function WrapPanel(props: {
   );
   return (
     <Section title="Wrapping">
+      <div role="group" aria-label="Wrap styles" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {WRAP_STYLES.map(({ label, wrapColor, ribbonColor }) => (
+          <button
+            key={label}
+            type="button"
+            className="ctl-btn"
+            aria-pressed={on && b.wrapColor === wrapColor && b.ribbonColor === ribbonColor}
+            onClick={() => onChange({ wrap: 'paper', wrapColor, ribbonColor })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <RadioGroup<'paper' | 'none'>
         legend="Wrap"
         value={on ? 'paper' : 'none'}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RENDER_STYLE, type GenerationRequest } from '../../src/contracts/types';
 import { mockGeometry } from '../../src/components/dev/mocks';
+import { WRAP_STYLES } from '../../src/controls/BouquetPanel';
 import { decodeShare, encodeShare } from '../../src/controls/shareLink';
 import { limitForMode, parseSentence } from '../../src/controls/words';
 
@@ -23,5 +24,15 @@ describe('round 2', () => {
   });
   it('a sentence splits at spaces in order', () => {
     expect(parseSentence('  you are   my sunshine ').words).toEqual(['you', 'are', 'my', 'sunshine']);
+  });
+});
+
+describe('one-tap wrap styles', () => {
+  it('all three survive a share link', () => {
+    for (const { wrapColor, ribbonColor } of WRAP_STYLES) {
+      const request: GenerationRequest = { type: 'bouquet', bouquet: { ...mockGeometry.defaultBouquetParams(), count: 5, wrap: 'paper', wrapColor, ribbonColor } };
+      const out = decodeShare(encodeShare({ request, style: DEFAULT_RENDER_STYLE }), defaults)!;
+      expect(out.request).toMatchObject({ bouquet: { wrap: 'paper', wrapColor, ribbonColor } });
+    }
   });
 });
