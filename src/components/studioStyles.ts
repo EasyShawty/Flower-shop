@@ -58,6 +58,11 @@ export const STUDIO_CSS = `
 @keyframes studio-pop-in { from { opacity: 0; } to { opacity: 1; } }
 .studio-restore { position: absolute; right: calc(var(--panel-w) + 24px); bottom: 14px; z-index: 3; }
 .studio-root.is-panel-collapsed .studio-restore { right: 14px; }
+.studio-count {
+  position: absolute; left: 14px; bottom: 14px; z-index: 3; display: flex; align-items: center; gap: 10px;
+  padding: 5px; border-radius: 999px; background: var(--glass);
+}
+.studio-count .ctl-btn { min-width: 38px; min-height: 38px; border-radius: 999px; font-size: 1.2rem; }
 .studio-notice {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; max-width: 90%;
   padding: 5px 14px; border-radius: 999px; background: var(--glass); color: var(--muted); text-align: center;
@@ -209,6 +214,7 @@ export const STUDIO_CSS = `
 .studio-root.is-ui-hidden .studio-error,
 .studio-root.is-ui-hidden .studio-corner,
 .studio-root.is-ui-hidden .studio-help,
+.studio-root.is-ui-hidden .studio-count,
 .studio-root.is-ui-hidden .studio-restore,
 .studio-root.is-ui-hidden .studio-notice { display: none !important; }
 

@@ -15,6 +15,7 @@ import { parseShareHash } from '../controls/shareLink';
 import type { StudioDeps } from '../contracts/types';
 import { ControlsPanel } from './ControlsPanel';
 import { STUDIO_CSS } from './studioStyles';
+import { flowerCount, maxFlowers, withFlowerCount } from '../controls/flowerCount';
 import { useStudioState, type StudioInitial } from './useStudioState';
 
 export function StudioApp(props: { deps: StudioDeps }) {
@@ -176,6 +177,34 @@ export function StudioApp(props: { deps: StudioDeps }) {
             </button>
           </div>
         )}
+
+        <div className="studio-count" role="group" aria-label="Number of flowers">
+          <button
+            type="button"
+            className="ctl-btn"
+            aria-label="Remove a flower"
+            disabled={flowerCount(studio.request) <= 1}
+            onClick={() =>
+              studio.setRequest((r) =>
+                withFlowerCount(r, Math.min(flowerCount(r), maxFlowers(r, studio.style.mode)) - 1, props.deps.geometry),
+              )
+            }
+          >
+            −
+          </button>
+          <span aria-live="polite">
+            🌸 {Math.min(flowerCount(studio.request), maxFlowers(studio.request, studio.style.mode))}
+          </span>
+          <button
+            type="button"
+            className="ctl-btn"
+            aria-label="Add a flower"
+            disabled={flowerCount(studio.request) >= maxFlowers(studio.request, studio.style.mode)}
+            onClick={() => studio.setRequest((r) => withFlowerCount(r, flowerCount(r) + 1, props.deps.geometry))}
+          >
+            +
+          </button>
+        </div>
 
         {canRestore(stats) && (
           <button type="button" className="ctl-btn studio-restore" onClick={restorePetals}>
