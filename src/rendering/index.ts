@@ -680,7 +680,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     const [x, y] = pointerPos(e);
     if (grab) { if (e.pointerId === grab.id) moveGrab(x, y); return; }
     if (ribbon?.held) { if (e.pointerId === ribbon.id) pullRibbon(x, y); return; }
-    if (e.buttons === 0 && overRibbon(x, y)) { clearHover(); canvas.style.cursor = PINCH_CURSOR; return; }
+    if (e.buttons === 0 && overRibbon(x, y)) { clearHover(); canvas.style.cursor = PAW_OPEN; return; }
     if (canvas.style.cursor !== '' && hoverGroup < 0) canvas.style.cursor = '';
     if (press && Math.hypot(x - press.x, y - press.y) > PULL.slopPx) cancelPress(); // moved first: it is an orbit
     if (e.buttons !== 0) { tracker.leave(); clearHover(); return; } // dragging is orbit, never a poke
@@ -696,7 +696,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
       ribbon = { x, y, id, held: true, controlsWere: controls.enabled, t0: 0 };
       controls.enabled = false;
       canvas.setPointerCapture?.(id);
-      canvas.style.cursor = PINCH_CURSOR;
+      canvas.style.cursor = PAW_PINCH;
       clearHover();
       return;
     }
