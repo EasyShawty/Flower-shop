@@ -75,6 +75,11 @@ const FALLBACK_H = 150;
 /** World-space direction toward the key light (upper front-right of the default view). */
 const KEY_DIR = new THREE.Vector3(0.35, -0.55, 0.75).normalize();
 
+/** A pinching hand; browsers that cannot draw it fall back to the grab cursor. */
+const PINCH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><text x="0" y="26" font-size="28">\u{1F90F}</text></svg>',
+)}") 26 10, grab`;
+
 export const createRenderer: CreateRenderer = (container: HTMLElement, options: RendererOptions = {}): StudioRenderer => {
   assertModeSupported(options.initialStyle); // before any DOM/GL work: throws NOT_IMPLEMENTED for 'words'
   let style: RenderStyle = clampStyle(options.initialStyle, DEFAULT_RENDER_STYLE);
@@ -750,7 +755,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
     grab = { r, x, y, id, controlsWere: controls.enabled };
     controls.enabled = false;
     canvas.setPointerCapture?.(id);
-    canvas.style.cursor = 'grabbing';
+    canvas.style.cursor = PINCH_CURSOR;
     sway.clear();
     hiddenGroups[g] = 1;
     setGroupState(g, 1);
@@ -996,7 +1001,7 @@ export const createRenderer: CreateRenderer = (container: HTMLElement, options: 
           hover.setActive(true, hx, hy);
           hoverGroup = g;
           material.uniforms.uHiGroup.value = g;
-          canvas.style.cursor = 'grab'; // the plucking hand is the only hint: no popup
+          canvas.style.cursor = PINCH_CURSOR; // the plucking hand is the only hint: no popup
         }
       }
       const cameraMoved = controls.update();
