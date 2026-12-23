@@ -131,7 +131,7 @@ export interface PointCloud {
 // Generation request: UI (Art 4) -> Geometry (Art 2)
 // ---------------------------------------------------------------------------
 
-export type FlowerKind = 'rose' | 'lily';
+export type FlowerKind = 'rose' | 'lily' | 'tulip';
 
 export interface FlowerParams {
   kind: FlowerKind;

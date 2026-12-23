@@ -20,6 +20,7 @@ export const SEED_MAX = 999_999_999;
 export const FLOWER_KIND_OPTIONS: ReadonlyArray<{ value: FlowerKind; label: string }> = [
   { value: 'rose', label: 'Rose' },
   { value: 'lily', label: 'Lily' },
+  { value: 'tulip', label: 'Tulip' },
 ];
 
 export const REQUEST_TYPE_OPTIONS = [

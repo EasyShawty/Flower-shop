@@ -116,7 +116,7 @@ const clampTo = (v: number, min: number, max: number) => Math.min(max, Math.max(
 
 function flowerIn(raw: unknown, fallbackKind: FlowerKind, d: ShareDefaults): FlowerParams {
   const o = isObj(raw) ? raw : {};
-  const kind: FlowerKind = o.kind === 'rose' || o.kind === 'lily' ? o.kind : fallbackKind;
+  const kind: FlowerKind = o.kind === 'rose' || o.kind === 'lily' || o.kind === 'tulip' ? o.kind : fallbackKind;
   const base = d.flower(kind);
   const f: FlowerParams = { ...base, kind };
   if (isNum(o.seed)) f.seed = Math.trunc(o.seed);
@@ -185,7 +185,8 @@ export function decodeShare(encoded: string, d: ShareDefaults): SharedState | nu
           spread: snap(isNum(b.spread) ? b.spread : base.spread, PARAM_RANGES.spread),
           heightVariation: snap(isNum(b.heightVariation) ? b.heightVariation : base.heightVariation, PARAM_RANGES.heightVariation),
           colorVariation: snap(isNum(b.colorVariation) ? b.colorVariation : base.colorVariation, PARAM_RANGES.colorVariation),
-          template: flowerIn(b.template, base.template.kind, d),
+          // Tulip bouquets do not exist yet.
+          template: flowerIn(isObj(b.template) && b.template.kind === 'tulip' ? { ...b.template, kind: 'rose' } : b.template, base.template.kind, d),
         },
       };
       // Missing ones stay missing (identical round trip).
