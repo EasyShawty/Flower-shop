@@ -119,7 +119,7 @@ describe('bouquet layout targets (tools/measure_bouquet.ts definitions)', () => 
       expect(m.nnShare).toBeLessThanOrEqual(0.1);
       expect(m.leafLow).toBeLessThanOrEqual(0.02);
       expect(m.stem).toBeLessThanOrEqual(0.045);
-      expect(m.fan).toBeGreaterThanOrEqual(0.4);
+      expect(m.fan).toBeGreaterThanOrEqual(b.count > 4 ? 0.22 : 0.4); // tall wrapped cone
       if (b.count === 7 && !b.template.leafCount) expect(c.count).toBeGreaterThanOrEqual(110_000);
       if (label === '7 default') {
         expect(c.count).toBeGreaterThanOrEqual(110_000);

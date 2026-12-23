@@ -15,6 +15,7 @@
  *  - 2 to 4 flowers are a hand-held posy instead: a narrow dome, evenly spaced around, and no tie point.
  *    Each stem passes the grip at its own spot, offset sideways by the same turn, so the stems
  *    spiral past each other (as in a florist's hand-tie) and never meet.
+ *  - More than 4 flowers are packed into a full dome on long stems inside a narrow cone.
  *  - More than 4 flowers get a paper wrap and ribbon bow (wrap.ts) unless `wrap` is 'none'. Its points
  *    come out of the same budget, so the total stays what it was and the flowers are a little sparser.
  *  - Leaves only on the upper stem, fewer, ~75% size, pointing outward; stems are slimmer (x0.6) and get
@@ -104,6 +105,8 @@ const CENTRE_Z = 0.33;
 const RADIUS_SLACK = 1.03;
 /** Required centre distance as a multiple of (r_i + r_j). */
 const SPACING_K = 1.08;
+/** Tighter spacing for wrapped-size bouquets (more than 4), so the dome reads as full. */
+const PACKED_K = 0.905;
 
 /** Distance of each stem from the bouquet axis where the hand holds a 2-4 flower bouquet. */
 const GRIP_RADIUS = 0.12;
@@ -174,6 +177,38 @@ export interface BouquetLayout {
   domeRadius: number;
 }
 
+/**
+ * Spreads head directions evenly over the cap: the closest pairs (relative to their size) push each
+ * other apart. The dome radius is set by the tightest pair, so this packs the whole head closer.
+ */
+function evenOut(dirs: Vec3[], fs: readonly number[], radii: readonly number[], thetaMax: number): void {
+  const n = dirs.length;
+  const mean = radii.reduce((s, r) => s + r, 0) / n;
+  // typical neighbour distance on a unit sphere cap
+  const want = 1.9 * Math.sqrt((2 * (1 - Math.cos(thetaMax))) / n);
+  for (let it = 0; it < 80; it++) {
+    const push = dirs.map((): Vec3 => [0, 0, 0]);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const v: Vec3 = [0, 1, 2].map((k) => fs[i] * dirs[i][k] - fs[j] * dirs[j][k]) as Vec3;
+        const len = Math.max(Math.hypot(...v), 1e-6);
+        const near = (want * (radii[i] + radii[j])) / (2 * mean) - len;
+        if (near <= 0) continue;
+        for (let k = 0; k < 3; k++) {
+          push[i][k] += (0.15 * near * v[k]) / len;
+          push[j][k] -= (0.15 * near * v[k]) / len;
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const d = normalize([dirs[i][0] + push[i][0], dirs[i][1] + push[i][1], dirs[i][2] + push[i][2]]);
+      const theta = Math.min(thetaMax, Math.acos(clamp(d[2], -1, 1)));
+      const beta = Math.atan2(d[1], d[0]);
+      dirs[i] = [Math.sin(theta) * Math.cos(beta), Math.sin(theta) * Math.sin(beta), Math.cos(theta)];
+    }
+  }
+}
+
 export function layoutBouquet(b: BouquetParams): BouquetLayout {
   const n = b.count;
   const base = baseFlowers(b);
@@ -181,7 +216,7 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
   const beta0 = root.fork('layout').range(0, TAU);
   const headScale = 1 - 0.22 * smoothstep(8, 25, n);
   const hand = isHandHeld(n);
-  const thetaMax = hand ? lerp(0.35, 0.6, b.spread) : lerp(0.65, 1.2, b.spread);
+  const thetaMax = hand ? lerp(0.35, 0.6, b.spread) : lerp(0.46, 0.8, b.spread);
   const hv = b.heightVariation;
   const nLeaves = n > 10 ? Math.min(3, b.template.leafCount) : b.template.leafCount;
 
@@ -206,9 +241,13 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
     thetas.push(theta);
     betas.push(beta);
     // heightVariation staggers heads along the dome (centre pushed out, plus jitter)
-    fs.push(1 + hv * (0.12 * (1 - ring) + 0.06 * (lr.next() * 2 - 1)));
+    const stagger = lr.next() * 2 - 1;
+    // more than 4: the centre stands proud of the rim heads, so the top is a full dome
+    fs.push(n > 4 ? 1 + lerp(0.14, 0.04, b.spread) * (1 - ring * ring) + 0.035 * hv * stagger : 1 + hv * (0.12 * (1 - ring) + 0.06 * stagger));
     dirs.push([Math.sin(theta) * Math.cos(beta), Math.sin(theta) * Math.sin(beta), Math.cos(theta)]);
   }
+
+  if (n > 4) evenOut(dirs, fs, radii, thetaMax);
 
   // Smallest dome radius for which every pair keeps dist >= K (r_i + r_j). Distances scale linearly with R.
   let R = b.template.stemHeight * b.template.size; // never lower than a single rose
@@ -218,12 +257,12 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
       const dy = fs[i] * dirs[i][1] - fs[j] * dirs[j][1];
       const dz = fs[i] * dirs[i][2] - fs[j] * dirs[j][2];
       const unit = Math.hypot(dx, dy, dz);
-      R = Math.max(R, (SPACING_K * (radii[i] + radii[j])) / Math.max(unit, 1e-6));
+      R = Math.max(R, ((n > 4 ? PACKED_K : SPACING_K) * (radii[i] + radii[j])) / Math.max(unit, 1e-6));
     }
   }
 
   const opts: PlanOptions = {
-    stemFrac: 0.04,
+    stemFrac: n > 4 ? 0.025 : 0.04,
     leafFrac: Math.min(0.11, 0.032 * nLeaves),
     leaf: { range: [0.62, 0.95], scale: 0.75, outward: true },
     stemRadiusScale: 0.6,
@@ -242,7 +281,7 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
     const toHead: Vec3 = [Rh * dirs[i][0] - g[0], Rh * dirs[i][1] - g[1], Rh * dirs[i][2] - g[2]];
     const reach = Math.hypot(...toHead);
     const d: Vec3 = hand ? [toHead[0] / reach, toHead[1] / reach, toHead[2] / reach] : dirs[i];
-    const Lb = hand ? 0.25 * Rh + 0.3 : 0.15 * Rh + 0.2; // cut end below the grip
+    const Lb = hand ? 0.25 * Rh + 0.3 : n > 4 ? 0.09 * Rh + 0.15 : 0.15 * Rh + 0.2; // cut end below the grip
     const stemLen = Lb + (hand ? reach : Rh) - infos[i].centreZ * sizes[i]; // base -> stem top (head centre is CENTRE_Z*size above it)
     flowers.push({
       ...base[i],
@@ -251,6 +290,10 @@ export function layoutBouquet(b: BouquetParams): BouquetLayout {
       stemBend: 0,
       leafCount: nLeaves,
     });
+    if (n > 4) {
+      thetas[i] = Math.acos(clamp(dirs[i][2], -1, 1));
+      betas[i] = Math.atan2(dirs[i][1], dirs[i][0]);
+    }
     const ca = Math.cos(thetas[i]);
     const sa = Math.sin(thetas[i]);
     let x: Vec3 = [ca * Math.cos(betas[i]), ca * Math.sin(betas[i]), -sa];
@@ -322,8 +365,9 @@ export function generateBouquet(b: BouquetParams, bp: BouquetPlan = planBouquet(
     const lowestHead = Math.min(...poses.map((p, i) => p.d[2] * headDist[i]));
     const wrap = buildWrap({
       clouds,
-      top: Math.max(lowestHead, 0.35 * bp.layout.domeRadius),
-      bottom: (0.6 * poses.reduce((sum, p) => sum + p.base[2], 0)) / poses.length,
+      // rim just under the lowest head, so every bloom sits above the paper
+      top: Math.max(lowestHead - 0.15 * Math.max(...bp.layout.headR), 0.35 * bp.layout.domeRadius),
+      bottom: Math.min((0.8 * poses.reduce((sum, p) => sum + p.base[2], 0)) / poses.length, -0.6 * b.template.size),
       size: b.template.size * (1 + 0.4 * smoothstep(5, 25, b.count)),
       points: bp.wrapPoints,
       paper: parseHex(b.wrapColor ?? WRAP_DEFAULTS.wrapColor) as RGB,

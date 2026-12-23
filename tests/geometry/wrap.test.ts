@@ -94,3 +94,37 @@ describe('wrap', () => {
     });
   }
 });
+
+describe('florist shape', () => {
+  it('cone is narrow at the tie and much wider near the rim', () => {
+    const c = gen(bq({ count: 9 }));
+    // group ids are offset on merge: the paper is the largest Other group
+    const size = new Map<number, number>();
+    for (let i = 0; i < c.count; i++) if (c.partIds[i] === PartId.Other) size.set(c.groupIds[i], (size.get(c.groupIds[i]) ?? 0) + 1);
+    const paper = [...size].sort((a, b) => b[1] - a[1])[0][0];
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < c.count; i++) {
+      if (c.partIds[i] !== PartId.Other || c.groupIds[i] !== paper) continue;
+      minZ = Math.min(minZ, c.positions[i * 3 + 2]);
+      maxZ = Math.max(maxZ, c.positions[i * 3 + 2]);
+    }
+    /** Mean paper radius in a thin slice at fraction f of the paper height. */
+    const radiusAt = (f: number): number => {
+      const z = minZ + f * (maxZ - minZ);
+      let sum = 0;
+      let n = 0;
+      for (let i = 0; i < c.count; i++) {
+        if (c.partIds[i] !== PartId.Other || c.groupIds[i] !== paper || Math.abs(c.positions[i * 3 + 2] - z) > 0.05) continue;
+        sum += Math.hypot(c.positions[i * 3], c.positions[i * 3 + 1]);
+        n++;
+      }
+      return n ? sum / n : Infinity;
+    };
+    // the tie is where the paper is narrowest, with the skirt flaring out below it
+    const slices = Array.from({ length: 19 }, (_, k) => radiusAt((k + 1) / 20));
+    const neck = Math.min(...slices);
+    expect(radiusAt(0.75)).toBeGreaterThan(2.5 * neck);
+    expect(radiusAt(0.03)).toBeGreaterThan(1.3 * neck);
+  });
+});
